@@ -37,9 +37,12 @@
 #   WT_TYPE=          branch type prefix (default: feature)
 #   WT_BASE=          base ref for new lane branches (same as --base)
 #   WT_NO_FETCH=1     skip pre-spawn fetch + ff
+#   WT_NO_DEPS=1      skip node_modules provisioning (lane installs its own)
 #   WT_LAYOUT=        pane|window|session (default: window)
 #   WT_AGENT_CMD='pi ...' full launch command override
-#   WT_ULTRACODE=0    opt a Claude lane out of ultracode mode (default: on)
+#   WT_ULTRACODE=1    opt a Claude lane INTO ultracode mode (default: off since
+#                     2026-09-10 — xhigh thinking is retained across the lane's
+#                     single mega-turn, ~35% of ctx growth, and it licenses fan-out)
 #   WT_PI_MODEL=openai-codex/gpt-5.5  Pi model override
 #   WT_DRY_RUN=1      DAG mode only — print what would spawn, don't actually
 #   WT_DAG=1          equivalent to --dag flag
@@ -50,9 +53,15 @@
 #     cockpit IS the default branch; --base/WT_BASE overrides; skipped if the
 #     branch already exists
 #   - Per-lane port stamped in .env.local.port (3100 + lane index)
+#   - node_modules provisioned from the cockpit: symlinked for a plain repo,
+#     APFS-cloned for a bun workspace, plus `bun install` when the lane's
+#     lockfile differs. Opt out w/ WT_NO_DEPS=1.
 #   - .claude/agent-state seeded as IDLE (visible to agent-board)
 #   - In tmux: opens new window running pi, with optional initial prompt
-#   - Outside tmux: prints the path so you can cd in manually
+#   - Outside tmux (agent Bash tools land here): opens the window in the `wt`
+#     session and links it into the attached session so it shows up in the
+#     user's cockpit. Opt out w/ WT_NO_LINK=1.
+#   - No tmux at all: prints the path so you can cd in manually
 
 set -euo pipefail
 
@@ -323,29 +332,92 @@ layout="${WT_LAYOUT:-window}"
 # claude process hasn't booted yet (DAG mode spawns several back-to-back).
 spawned_this_run=0
 
+# ---- dependency provisioning ----------------------------------------------
+# node_modules is gitignored, so `git worktree add` checks out zero deps and the
+# lane pays a cold install. Two shapes, because they fail differently:
+#   plain repo    -> symlink the cockpit's tree. Resolution already walks up to
+#                    it for worktrees nested under the repo; the link makes that
+#                    explicit and also covers off-repo worktrees.
+#   bun workspace -> needs a real tree: root node_modules/<pkg> entries symlink
+#                    to workspace sources, so a shared tree makes the lane import
+#                    the COCKPIT's source instead of its own branch. `cp -c` is an
+#                    APFS clone (copy-on-write), so N lanes cost ~one tree on disk.
+# A lane whose lockfile differs from the cockpit's always gets its own tree plus a
+# real install -- never a symlink, which would write through into the cockpit's
+# node_modules. Opt out entirely with WT_NO_DEPS=1.
+provision_deps() {
+  local repo=$1 wt=$2
+
+  if [[ "${WT_NO_DEPS:-0}" == "1" ]]; then return 0; fi
+  if [[ -e "$wt/node_modules" ]]; then return 0; fi
+  if [[ ! -f "$wt/package.json" || ! -d "$repo/node_modules" ]]; then return 0; fi
+
+  local lock="" candidate
+  for candidate in bun.lock bun.lockb package-lock.json pnpm-lock.yaml yarn.lock; do
+    if [[ -f "$wt/$candidate" && -f "$repo/$candidate" ]]; then lock=$candidate; break; fi
+  done
+
+  local stale_lock=0 needs_own_tree=0
+  if [[ -n "$lock" ]] && ! cmp -s "$repo/$lock" "$wt/$lock"; then stale_lock=1; fi
+  if grep -q '"workspaces"' "$repo/package.json"; then needs_own_tree=1; fi
+  if (( stale_lock )); then needs_own_tree=1; fi
+
+  if (( ! needs_own_tree )); then
+    ln -s "$repo/node_modules" "$wt/node_modules"
+    echo "  deps:     linked -> $repo/node_modules"
+    return 0
+  fi
+
+  if ! cp -c -R "$repo/node_modules" "$wt/node_modules" 2>/dev/null; then
+    cp -R "$repo/node_modules" "$wt/node_modules" 2>/dev/null || true
+  fi
+
+  # Workspace packages carry their own node_modules (bin shims, hoist-exempt
+  # deps); the root tree alone leaves those broken.
+  local nested rel
+  while IFS= read -r nested; do
+    rel=${nested#"$repo"/}
+    if [[ -d "$wt/${rel%/node_modules}" && ! -e "$wt/$rel" ]]; then
+      cp -c -R "$nested" "$wt/$rel" 2>/dev/null || cp -R "$nested" "$wt/$rel" 2>/dev/null || true
+    fi
+  done < <(find "$repo" -mindepth 2 -maxdepth 3 -type d -name node_modules \
+             -not -path "$repo/node_modules/*" -not -path "$repo/.claude/*" 2>/dev/null || true)
+
+  if (( ! stale_lock )); then
+    echo "  deps:     cloned from cockpit (APFS CoW)"
+    return 0
+  fi
+
+  echo "  deps:     cloned + reconciling ($lock differs from cockpit)"
+  ( cd "$wt" && bun install >/dev/null 2>&1 ) || true
+}
+
 # ---- lane spawn helper -----------------------------------------------------
 # Args: <slug> <branch> <wt_path> <initial-prompt-or-empty> [tmux-label]
 spawn_lane() {
   local s_slug=$1 s_branch=$2 s_wt=$3 s_initial=$4
   local s_label="${5:-$s_slug}"
 
+  # Opportunistic reap from a TCC-granted shell: the launchd wt-gc job cannot
+  # read ~/Documents (Operation not permitted) and silently considers 0 lanes.
+  if [[ -z "${WT_SKIP_GC:-}" ]] && command -v wt-gc >/dev/null 2>&1; then
+    wt-gc --quiet --hours 24 >/dev/null 2>&1 || true
+  fi
+
   # Default agent = Claude via claude-lane ($WT_CLAUDE). Pi only on explicit
   # WT_AGENT_CMD='pi ...' override (tix sets it per ticket root).
   local agent_cmd="${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}"
 
-  # Ultracode by default (Claude lanes): prepend the literal "ultracode" keyword
-  # to the kickoff + resume prompts so every lane turn opts into multi-agent
-  # Workflow orchestration. A lane runs as one long agentic turn, so the
-  # per-turn keyword covers it; the harness exposes no settings.json/CLI/env
-  # lever for ultracode, and the agent can't self-invoke `/effort ultracode` as
-  # a tool. WT_ULTRACODE=0 opts a lane out. Pi lanes and prompt-less raw spawns
-  # are untouched. Done before the dry-run banner so --dry-run shows the real
-  # kickoff.
+  # Ultracode is OPT-IN (WT_ULTRACODE=1) since 2026-09-10. A lane's whole brief
+  # is one user turn, so every xhigh thinking block stays in context: the 3-day
+  # audit of 272 lane sessions put ~35% of ctx growth on retained thinking, and
+  # the ultracode reminder is what licensed 9-parallel-fork dispatch on one
+  # worktree. Session-level via `--effort ultracode` (claude 2.1.203+; absent
+  # from --help but real); appended to agent_cmd (not env) so it survives
+  # tmux's env scrubbing and lane-run.sh respawns. Pi lanes untouched.
   local s_resume="${resume_template:-}"
-  if [[ "${WT_ULTRACODE:-1}" != "0" && "$agent_cmd" == *claude* ]]; then
-    local uc="ultracode: run this lane in ultracode mode — for substantive slices, default to authoring and running a multi-agent Workflow (decompose → fan out → adversarially verify) over doing everything inline; stay solo only for trivial mechanical edits. "
-    [[ -n "$s_initial" ]] && s_initial="${uc}${s_initial}"
-    [[ -n "$s_resume" ]] && s_resume="${uc}${s_resume}"
+  if [[ "${WT_ULTRACODE:-0}" == "1" && "$agent_cmd" == *claude* ]]; then
+    agent_cmd="$agent_cmd --effort ultracode"
   fi
 
   if [[ "${WT_DRY_RUN:-}" == "1" ]]; then
@@ -358,12 +430,13 @@ spawn_lane() {
     return 0
   fi
 
-  # Concurrency cap. Each active lane fans out workflow subagents plus repeated
-  # typecheck/test runs (a big monorepo's `tsc --noEmit` can peak ~5.4GB); 3+
-  # concurrent lanes swap-thrash the 16GB cockpit (2026-07-14: load avg 20,
-  # 3.4GB swap used). Running lanes are counted by their claude-lane
-  # fingerprint (--mcp-config mcp.lane.json). WT_MAX_LANES=0 disables.
-  local max_lanes="${WT_MAX_LANES:-2}"
+  # Concurrency backstop, not a throttle: blocks runaway lane accumulation
+  # (2026-07-14: concurrent lane typechecks — cartage-agent `tsc --noEmit`
+  # peaks ~5.4GB each — swap-thrashed the 16GB cockpit; memory pressure is
+  # handled by the lane-bin typecheck lock, this cap only stops pile-ups).
+  # Running lanes are counted by their claude-lane fingerprint
+  # (--mcp-config mcp.lane.json). WT_MAX_LANES=0 disables.
+  local max_lanes="${WT_MAX_LANES:-10}"
   if (( max_lanes > 0 )); then
     local active_lanes
     active_lanes=$(pgrep -f 'mcp\.lane\.json' 2>/dev/null | wc -l | tr -d ' ') || true
@@ -381,7 +454,7 @@ spawn_lane() {
   existing_wt=$(git -C "$repo" worktree list --porcelain \
     | awk -v b="refs/heads/$s_branch" '
         /^worktree /{ wt = substr($0, 10) }
-        /^branch /{ if ($2 == b) { print wt; exit } }')
+        /^branch /{ if ($2 == b && !found) { print wt; found = 1 } }')
   if [[ -n "$existing_wt" ]]; then
     echo "wt: branch '$s_branch' already checked out at $existing_wt — reusing it"
     s_wt="$existing_wt"
@@ -398,6 +471,8 @@ spawn_lane() {
       git -C "$repo" worktree add "$s_wt" "$s_branch"
     fi
   fi
+
+  provision_deps "$repo" "$s_wt"
 
   # Per-lane port: stamp once. A reused worktree keeps the port it already has.
   # Allocate max(stamped sibling ports)+1, not 3099+dir-count — a dir count
@@ -497,11 +572,11 @@ JSON
     esac
   elif command -v tmux >/dev/null 2>&1; then
     # Not inside tmux. Target a dedicated `wt` session (override w/
-    # WT_TMUX_SESSION). Predictable home for lane windows — no alphabetical
-    # guessing, no pollution of the user's cockpit session. Create the session
-    # if missing, else attach a new window to it. Stops callers (orchestrator
-    # agents) from improvising with nohup, which detaches the process from
-    # any pane and loses scrollback.
+    # WT_TMUX_SESSION) as the lane's permanent home — one predictable address,
+    # no alphabetical guessing. The block below then links it into the user's
+    # cockpit for visibility. Create the session if missing, else attach a new
+    # window to it. Stops callers (orchestrator agents) from improvising with
+    # nohup, which detaches the process from any pane and loses scrollback.
     local target_sess="${WT_TMUX_SESSION:-wt}"
     if tmux has-session -t "$target_sess" 2>/dev/null; then
       tmux new-window -t "$target_sess" -n "$s_label" -c "$s_wt" "$lane_cmd"
@@ -514,6 +589,25 @@ JSON
       tmux split-window -t "$target_sess:$s_label" -h -p 35 -c "$s_wt" "$watch_cmd"
       tmux select-pane -t "$target_sess:$s_label" -L 2>/dev/null || true
       echo "    Monitor pane attached (lane-watch)."
+    fi
+    # Mirror the lane into whatever session the user is actually attached to
+    # (opt out: WT_NO_LINK=1). link-window SHARES one window between sessions
+    # rather than moving it, so "$target_sess:$s_label" stays addressable and
+    # lane-done.sh's window-id lookup is unaffected. Without this, a lane
+    # spawned by an agent — whose Bash tool runs outside tmux, so the branch
+    # above always fires — lands in a session nobody is watching.
+    if [[ "${WT_NO_LINK:-0}" != "1" ]]; then
+      local client_sess next_idx
+      client_sess=$(tmux list-clients -F '#{client_session}' 2>/dev/null \
+        | grep -vx "$target_sess" | head -1 || true)
+      if [[ -n "$client_sess" ]]; then
+        next_idx=$(tmux list-windows -t "$client_sess" -F '#{window_index}' 2>/dev/null \
+          | sort -n | tail -1 || true)
+        next_idx=$(( ${next_idx:-0} + 1 ))
+        if tmux link-window -s "$target_sess:$s_label" -t "$client_sess:$next_idx" 2>/dev/null; then
+          echo "    Linked into attached session '$client_sess' as window $next_idx."
+        fi
+      fi
     fi
     echo "    Attach: tmux attach -t $target_sess"
     echo "  worktree: $s_wt"
@@ -533,13 +627,15 @@ JSON
 # its brief/plan and the harness's own instruction file; this prompt only
 # carries lane-lifecycle rules the agent can't derive from those.
 
-review_rule="The lane OWNS its review loop end-to-end, and that loop is /code-review in this session — there is no review bot, no @-tag trigger and nothing to poll for. After /ship-pr opens the PR, run /code-review on the branch diff (origin/main...HEAD) and judge EVERY finding: fix the valid ones (blockers first, then nits) directly on the PR branch — fix, commit, push. A finding you judge wrong → one-line rebuttal with its evidence in ## Local notes and in the final report, never a PR comment. Re-run /code-review once after a fix pass that touched logic; a third round means you are iterating on yourself — stop. Never post findings or replies to the PR conversation yourself (\`gh pr review --comment\` or any other \`gh\` write). CI still gates the head: wait for the check-runs on the final sha (one \`gh pr checks <PR> --watch\` call under Monitor) before finishing."
+review_rule="The lane OWNS its review feedback loop end-to-end. Reviews (Devin, Greptile, Codex) fire automatically on push; the REQUIRED \`arbiter\` commit status synthesizes them and re-runs 3-5 min after each reviewer round, so the FIRST verdict on a sha is stale by construction. ONE tool call per round, inseparable from the push: \`git push && ~/.claude/scripts/devin-review.sh gate \"<full PR url>\"\` — it triggers Devin when needed, waits for a SETTLED verdict (arbiter status newer than every reviewer post on the head sha, stable across two polls), then prints summary JSON plus EVERY finding on that sha (arbiter verdict, review bodies, inline comments) and flashes this tab. Exit 0 = arbiter success → finish. Exit 5 = blocked, exit 6 = needs-human → fix EVERY 🔴/🟨/P1/P2 finding it printed (inline comments included), commit, push, gate again; a needs-human verdict withholds the merge, never the fix pass. Exit 4 = unsettled after ~9 min (the Bash tool kills anything past 10 min) → call gate once more; still 4 → \`~/.claude/scripts/lane-pause.sh review 'PR #<N> review pending'\` and stop, do NOT claim done. NEVER call \`devin-review.sh status|trigger|wait\`, never \`sleep N &&\` polls, never loop over \`commits/<sha>/status\` yourself — a hook denies all three. \`devin-review.sh findings \"<full PR url>\"\` re-prints the findings without waiting. The loop ends ONLY on exit 0 with zero unaddressed blocking findings, or exit 6 after one full fix pass → report what remains for the human and stop. Chuck is RETIRED: never tag @chuck-noland-cartage, never poll for chuck-noland[bot] comments. A finding you judge wrong → one-line rebuttal in the final report, never a PR comment. Never post findings or replies to the PR yourself (\`gh pr review --comment\` or any other \`gh\` write). Repo has no \`.github/workflows/arbiter.yml\` → skip the loop."
+
+test_rule="Test runs are SCOPED to the files your slice touches — NEVER a repo-wide or suite-level run (\`bun run test:wilson\`, bare \`bun test\` with no path, \`test:all\`, or equivalents): those burn real LLM API spend and wall-clock for coverage CI already owns. Targeted paths only; pre-existing failures outside your slice are not yours to chase."
 
 stop_rule="The lane is done ONLY when the PR is open, every /code-review finding is addressed + pushed, and CI is green on the final sha. Then run \`~/.claude/scripts/lane-done.sh\` as your final tool call — it marks the lane DONE and flashes the tmux window green (it refuses a red head). CI red on the final sha for a cause outside your diff, after one honest attempt → \`lane-pause.sh review 'PR #<N>: <the red check> — <why it is not the diff>'\` and stop; do NOT claim done. Genuine blocker (ambiguity not in the brief/plan, repeated test failure same root cause, missing credential) → stop and report."
 
 if [[ "${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}" == *claude* ]]; then
-  harness_rule="Cross-layer slice or layer-specialist work? Dispatch the matching subagent (backend / frontend / infra) via the Agent tool — do not impersonate it inline — and inline shared setup VALUES (tokens, env, IDs) into the agent prompt so siblings never re-derive them; anything poll-shaped is ONE timeout/until Bash loop, never repeated calls. Read economy: grep first, Read with offset/limit; after an Edit the result is already in context — never full-file re-read, especially test files between tdd cycles. Past ~240K context (a non-blocking nudge fires at 260K/320K/380K): if implementation is shipped and only the review loop remains, do NOT hand off — finish it (one /code-review + one fix pass) and lane-done.sh. Otherwise wrap the in-flight slice, commit, run /handoff, then run ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call and stop — the lane runner respawns a fresh session that /resumes the doc and continues the brief, including a pending review loop. Do not compact."
-  resume_template="Autonomous mode, resumed after a context handoff ({N}/{MAX}). Run /resume with the handoff doc at {DOC} — it carries the lane state; re-read the brief it points to before acting. Continue the work end-to-end, including any pending review loop. ${review_rule} ${stop_rule} If context forces another handoff: /handoff, then ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call."
+  harness_rule="Cross-layer slice or layer-specialist work? Dispatch the matching subagent (backend / frontend / infra / general-purpose / Explore) via the Agent tool with a WRITTEN prompt — never subagent_type fork (it inherits your whole context) and never a Workflow — do not impersonate it inline — and inline shared setup VALUES (tokens, env, IDs) into the agent prompt so siblings never re-derive them. An Agent result of [Request interrupted by user for tool use] means the subagent was killed, not that it declined: git status, read what landed on disk, continue; anything poll-shaped is ONE timeout/until Bash loop, never repeated calls. Read economy: grep first, Read with offset/limit; after an Edit the result is already in context — never full-file re-read, especially test files between tdd cycles. Past ~240K context (a non-blocking nudge fires at 260K/320K/380K): if implementation is shipped and only the review loop remains, do NOT hand off — finish the loop (one poll + one feedback pass) and lane-done.sh. Otherwise wrap the in-flight slice, commit, run /handoff, then run ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call and stop — the lane runner respawns a fresh session that /resumes the doc and continues the brief, including a pending review loop. Do not compact."
+  resume_template="Autonomous mode, resumed after a context handoff ({N}/{MAX}). Run /resume with the handoff doc at {DOC} — it carries the lane state; re-read the brief it points to before acting. Continue the work end-to-end, including any pending review loop. Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests run as one plain foreground Bash command — never run_in_background, never piped into \`tail\`. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. A rebase that replays cleanly with no new code of yours since the last green check needs no local re-verify — push; CI's pr-checks re-runs the same type-check on every push. ${review_rule} ${stop_rule} If context forces another handoff: /handoff, then ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call."
 else
   harness_rule="Use Pi-native session discipline: /compact when context grows but the active path is coherent, /handoff before strategy changes. Load the matching Pi skill (tdd, diagnose, handoff) for specialized work."
   resume_template=""
@@ -553,14 +649,14 @@ if [[ "$mode" == "single" ]]; then
 
   initial=""
   if [[ -n "$ticket_file" ]]; then
-    initial="Autonomous mode. Brief at ${ticket_file}. Read it. Plan slices inline — no separate scoping pass; the brief was sharpened in /scope, do not re-grill. Every behavior-changing slice: invoke the tdd skill via the Skill tool (red-green-refactor) — write the failing test first, then make it pass; do not freestyle the loop from memory. Per slice: type-check + tests (use the project's test command), commit per layer (schema → backend → frontend). ${harness_rule} After the final slice, run /ship-pr to open the PR. ${review_rule} ${stop_rule} No inter-slice confirmation."
+    initial="Autonomous mode. Brief at ${ticket_file}. Read it. Plan slices inline — no separate scoping pass; the brief was sharpened in /scope, do not re-grill. Every behavior-changing slice: invoke the tdd skill via the Skill tool (red-green-refactor) — write the failing test first, then make it pass; do not freestyle the loop from memory. Per slice: type-check + tests, commit per layer (schema → backend → frontend). Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests run as one plain foreground Bash command — never run_in_background, never piped into \`tail\`; the background+poll scaffolding costs more wall-clock than the checks. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. A rebase that replays cleanly with no new code of yours since the last green check needs no local re-verify — push; CI's pr-checks re-runs the same type-check on every push. ${test_rule} ${harness_rule} After the final slice, run \`/ship\` to open the PR and trigger review. Do not run \`/ship\` before then: the Skill tool call is the last step, not the first. ${review_rule} ${stop_rule} No inter-slice confirmation."
   elif [[ -f "$HOME/.claude/plans/${plan_slug}.md" ]]; then
     # No ticket brief, but a plan exists (e.g. /address-feedback writes
     # ~/.claude/plans/PR-<num>-feedback.md). Drive the lane off the plan.
     plan="$HOME/.claude/plans/${plan_slug}.md"
-    initial="Autonomous mode. Plan at ${plan}. Read it — it carries its own Done-when. Implement every slice end-to-end: per slice run type-check + tests, commit per layer. ${harness_rule} Follow the plan's Done-when for shipping — \`/ship-pr\`, or \`/ship-pr <PR#>\` to re-review an existing PR. ${review_rule} ${stop_rule}"
+    initial="Autonomous mode. Plan at ${plan}. Read it — it carries its own Done-when. Implement every slice end-to-end: per slice run type-check + tests, commit per layer. Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests as one plain foreground Bash command — never run_in_background, never piped into \`tail\`. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. ${test_rule} ${harness_rule} Follow the plan's Done-when for shipping — \`/ship\`, or \`/ship <PR#>\` to re-review an existing PR. ${review_rule} ${stop_rule}"
   elif [[ -n "$ticket" ]]; then
-    initial="Autonomous mode. No brief found for ${ticket} — and no plan at ~/.claude/plans/${plan_slug}.md. Tell the user to /scope it first, then stop. Do not invent a brief."
+    initial="Autonomous mode. No brief found for ${ticket} — and no plan at ~/.claude/plans/${plan_slug}.md. Tell the user to \`/scope\` it first, then stop. Do not invent a brief."
   fi
 
   spawn_lane "$slug" "$branch" "$wt_path" "$initial" "${ticket:-$slug}"
@@ -596,7 +692,7 @@ case "$parse_rc" in
     wt_path="$wt_dir/$slug"
     branch="${type_prefix}/${slug}"
     plan="$HOME/.claude/plans/${plan_slug}.md"
-    initial="Autonomous mode. Plan at ${plan}. Read it. Implement every slice end-to-end: per slice run type-check + tests, commit per layer, then move on. ${harness_rule} After the final slice, run /ship-pr. ${review_rule} ${stop_rule}"
+    initial="Autonomous mode. Plan at ${plan}. Read it. Implement every slice end-to-end: per slice run type-check + tests, commit per layer, then move on. Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests as one plain foreground Bash command — never run_in_background, never piped into \`tail\`. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. ${test_rule} ${harness_rule} After the final slice, run /ship. ${review_rule} ${stop_rule}"
     spawn_lane "$slug" "$branch" "$wt_path" "$initial" "$ticket"
     exit 0
     ;;
@@ -738,7 +834,7 @@ else
 fi
 
 plan_path="$HOME/.claude/plans/${plan_slug}.md"
-review_rule="Review findings: apply blocker/major fixes directly in the PR branch (commit + push), do NOT post them as PR comments."
+review_rule="The lane OWNS its review feedback loop end-to-end. Reviews (Devin, Greptile, Codex) fire automatically on push; the REQUIRED \`arbiter\` commit status synthesizes them and re-runs 3-5 min after each reviewer round, so the FIRST verdict on a sha is stale by construction. ONE tool call per round, inseparable from the push: \`git push && ~/.claude/scripts/devin-review.sh gate \"<full PR url>\"\` — it triggers Devin when needed, waits for a SETTLED verdict (arbiter status newer than every reviewer post on the head sha, stable across two polls), then prints summary JSON plus EVERY finding on that sha (arbiter verdict, review bodies, inline comments) and flashes this tab. Exit 0 = arbiter success → finish. Exit 5 = blocked, exit 6 = needs-human → fix EVERY 🔴/🟨/P1/P2 finding it printed (inline comments included), commit, push, gate again; a needs-human verdict withholds the merge, never the fix pass. Exit 4 = unsettled after ~9 min (the Bash tool kills anything past 10 min) → call gate once more; still 4 → \`~/.claude/scripts/lane-pause.sh review 'PR #<N> review pending'\` and stop, do NOT claim done. NEVER call \`devin-review.sh status|trigger|wait\`, never \`sleep N &&\` polls, never loop over \`commits/<sha>/status\` yourself — a hook denies all three. \`devin-review.sh findings \"<full PR url>\"\` re-prints the findings without waiting. The loop ends ONLY on exit 0 with zero unaddressed blocking findings, or exit 6 after one full fix pass → report what remains for the human and stop. Chuck is RETIRED: never tag @chuck-noland-cartage, never poll for chuck-noland[bot] comments. A finding you judge wrong → one-line rebuttal in the final report, never a PR comment. Never post findings or replies to the PR yourself (\`gh pr review --comment\` or any other \`gh\` write). Repo has no \`.github/workflows/arbiter.yml\` → skip the loop."
 
 for i in "${spawn_idx[@]}"; do
   s_id="${ids[$i]}"
@@ -746,6 +842,6 @@ for i in "${spawn_idx[@]}"; do
   s_branch="${branches[$i]}"
   s_slug="${slug}-${s_id}"
   s_wt="$wt_dir/${s_slug}"
-  s_initial="Autonomous mode, DAG slice. Plan at ${plan_path}. Implement slice ${s_id} (${s_name}) only. Per-layer commits, run type-check + tests. After the slice is committed and pushed, STOP — do not run /ship-pr and do not start another slice. The DAG resolver (\`wt --resolve ${ticket}\`) will re-spawn the next ready set after this slice merges. ${review_rule}"
+  s_initial="Autonomous mode, DAG slice. Plan at ${plan_path}. Implement slice ${s_id} (${s_name}) only. Per-layer commits, run type-check + tests. Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests as one plain foreground Bash command — never run_in_background, never piped into \`tail\`. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. ${test_rule} After the slice is committed and pushed, STOP — do not run \`/ship\` and do not start another slice. The DAG resolver (\`wt --resolve ${ticket}\`) will re-spawn the next ready set after this slice merges. ${review_rule}"
   spawn_lane "$s_slug" "$s_branch" "$s_wt" "$s_initial" "${ticket}-${s_id}"
 done

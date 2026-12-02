@@ -39,7 +39,7 @@ template='resume {N}/{MAX} doc={DOC}'
 #    consumed by the respawn.
 printf 'HANDOFF:%s\n' "$doc" > "$TEST_TMP/state.1"
 printf '%s\n' "$doc" > "$TEST_TMP/sentinel.1"
-"$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
+WT_MAX_RESPAWNS=3 "$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
 assert_eq "respawned once then stopped" "$(wc -l < "$calls" | tr -d ' ')" "2"
 assert_contains "resume prompt substituted" "$(tail -n1 "$calls")" "resume 1/3 doc=$doc"
 assert_eq "final state DONE" "$(cat "$wt/.claude/agent-state")" "DONE"
@@ -48,7 +48,7 @@ assert_eq "sentinel consumed" "$(cat "$wt/.claude/handoff-doc" 2>/dev/null || ec
 # 2) terminal pause state, no sentinel -> no respawn.
 reset
 printf 'WAITING:review:PR pending\n' > "$TEST_TMP/state.1"
-"$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
+WT_MAX_RESPAWNS=3 "$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
 assert_eq "no respawn on WAITING" "$(wc -l < "$calls" | tr -d ' ')" "1"
 
 # 3) empty resume template (Pi lanes) -> no respawn even with a sentinel.
@@ -64,7 +64,7 @@ assert_eq "no respawn without template" "$(wc -l < "$calls" | tr -d ' ')" "1"
 reset
 printf 'ACTIVE:Bash\n' > "$TEST_TMP/state.1"
 printf '%s\n' "$doc" > "$TEST_TMP/sentinel.1"
-"$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
+WT_MAX_RESPAWNS=3 "$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
 assert_eq "respawn despite clobbered state" "$(wc -l < "$calls" | tr -d ' ')" "2"
 assert_contains "clobbered-state resume prompt" "$(tail -n1 "$calls")" "resume 1/3 doc=$doc"
 
@@ -87,5 +87,22 @@ HOME="$sandbox_home" WT_MAX_RESPAWNS=3 CLAUDE_PROJECT_DIR="$wt" \
 assert_eq "cap: kickoff + 3 respawns" "$(wc -l < "$calls" | tr -d ' ')" "4"
 assert_contains "cap re-tags WAITING:input" "$(cat "$wt/.claude/agent-state")" "WAITING:input:handoff respawn cap"
 assert_eq "cap clears sentinel" "$(cat "$wt/.claude/handoff-doc" 2>/dev/null || echo none)" "none"
+
+# 6) an outage revive launches the runner with `--resume <id>` in agent_cmd.
+#    A respawn must drop it, or every "fresh" session reopens the same one.
+reset
+argv_agent="$TEST_TMP/argv-agent.sh"
+argv_calls="$TEST_TMP/argv-calls"
+cat > "$argv_agent" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$argv_calls"
+exec "$agent" "\${@: -1}"
+EOF
+chmod +x "$argv_agent"
+printf 'HANDOFF:%s\n' "$doc" > "$TEST_TMP/state.1"
+printf '%s\n' "$doc" > "$TEST_TMP/sentinel.1"
+WT_MAX_RESPAWNS=3 "$LANE_RUN" "$wt" "$argv_agent --resume abc-123 --continue" "kickoff" "$template" >/dev/null
+assert_contains "first spawn keeps --resume" "$(sed -n 1p "$argv_calls")" "--resume abc-123"
+assert_eq "respawn drops --resume/--continue" "$(sed -n '$p' "$argv_calls")" "resume 1/3 doc=$doc"
 
 finish

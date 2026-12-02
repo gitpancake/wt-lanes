@@ -21,6 +21,14 @@
 
 WT_SESSIONS_DIR="$HOME/.claude/wt-sessions"
 
+# Tab painting rides along with the write so a lane's tmux tab turns red the
+# moment it blocks on you. Sourced, not spawned: an unchanged state class
+# returns before tmux is forked, so the per-tool-call path stays fork-free.
+# Guarded — an older install without lane-windows.sh must still write state.
+if [[ -f "$HOME/.claude/lane-windows.sh" ]]; then
+  source "$HOME/.claude/lane-windows.sh"
+fi
+
 _atomic_write() {
   local path=$1 content=$2 tmp="$1.tmp.$$"
   printf '%s\n' "$content" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
@@ -56,6 +64,17 @@ write_state() {
   local dir="${CLAUDE_PROJECT_DIR:-$PWD}"
   [[ -z "$dir" ]] && return 0
 
+  # Lane fast path: an unchanged state re-written within 30s is a no-op for
+  # every consumer (board reads content, staleness is judged in days), but the
+  # full write path costs a pid walk (up to 5 `ps` forks) per tool call —
+  # thousands of forks per lane session on Bash-heavy work. Skip it; the next
+  # state CHANGE, or 30s of same-state heartbeat, still writes through.
+  if [[ "$dir" == */.claude/worktrees/* && "$(head -n1 "$dir/.claude/agent-state" 2>/dev/null)" == "$state" ]]; then
+    local state_mtime
+    state_mtime=$(stat -f %m "$dir/.claude/agent-state" 2>/dev/null || echo 0)
+    (( $(date +%s) - state_mtime < 30 )) && return 0
+  fi
+
   local claude_pid
   claude_pid=$(_find_claude_pid) || claude_pid=""
 
@@ -71,6 +90,7 @@ write_state() {
       # doesn't trust it.
       rm -f "$dir/.claude/agent-pid"
     fi
+    type lane_paint_one >/dev/null 2>&1 && lane_paint_one "$dir"
     return 0
   fi
 
