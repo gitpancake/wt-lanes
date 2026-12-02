@@ -51,13 +51,13 @@ cd "$wt_path" || exit 1
 
 # Lanes that ship cleanly keep forgetting lane-done.sh as their final tool
 # call, so the session ends IDLE and a finished lane is indistinguishable from
-# a crashed one (2026-08-23: ENGH-867/868/873, three-for-three). On exit with
+# a crashed one (three lanes in a row did this on 2026-08-23). On exit with
 # no handoff pending and no WAITING tag: if the lane's PR is merged, or an open
-# PR's local HEAD sha carries arbiter success, stamp DONE for it. Network or
+# PR's local HEAD sha has every check green, stamp DONE for it. Network or
 # gh failure → leave the state alone; this only upgrades certainty, never
 # invents it.
 finalize_if_shipped() {
-  local state branch merged sha repo arb
+  local state branch merged sha repo checks
   state=$(head -n1 "$wt_path/.claude/agent-state" 2>/dev/null || true)
   case "$state" in DONE*|WAITING*|HANDOFF*) return 0 ;; esac
   command -v gh >/dev/null 2>&1 || return 0
@@ -74,9 +74,13 @@ finalize_if_shipped() {
   sha=$(git -C "$wt_path" rev-parse HEAD 2>/dev/null)
   repo=$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null)
   [[ -n "$sha" && -n "$repo" ]] || return 0
-  arb=$(gh api "repos/$repo/commits/$sha/status" \
-    --jq '[.statuses[] | select(.context == "arbiter")][0].state' 2>/dev/null)
-  [[ "$arb" == "success" ]] && "$HOME/.claude/scripts/lane-done.sh"
+  # Every completed check-run on this sha succeeded, and at least one ran.
+  checks=$(gh api "repos/$repo/commits/$sha/check-runs" \
+    --jq '[.check_runs[] | select(.status == "completed")] as $done
+          | if ($done | length) == 0 then "none"
+            elif ($done | map(select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | length) == 0 then "green"
+            else "red" end' 2>/dev/null)
+  [[ "$checks" == "green" ]] && "$HOME/.claude/scripts/lane-done.sh"
   return 0
 }
 
