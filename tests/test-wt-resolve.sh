@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# wt --print-brief: the slug/linear-id/epic/tombstone resolution table.
+# wt --print-brief: the slug/id-shaped/epic/tombstone resolution table.
 source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 WT="$REPO_DIR/bin/wt"
@@ -7,17 +7,20 @@ export TICKETS_DIR="$TEST_TMP/tickets"
 mkdir -p "$TICKETS_DIR/auth"
 
 brief="$TICKETS_DIR/auth/auth-refactor.md"
-printf -- '---\ntitle: Auth refactor\nlinear: TEAM-1234\n---\nbody\n' > "$brief"
+printf -- '---\ntitle: Auth refactor\n---\nbody\n' > "$brief"
 
 out=$("$WT" --print-brief auth-refactor)
 assert_rc "slug hit -> rc 0" $? 0
 assert_eq "slug -> brief path" "$out" "$brief"
 
-out=$("$WT" --print-brief TEAM-1234)
-assert_eq "linear id (frontmatter) -> brief path" "$out" "$brief"
+idbrief="$TICKETS_DIR/auth/PR-1284.md"
+printf -- '---\ntitle: PR feedback\n---\nbody\n' > "$idbrief"
 
-out=$("$WT" --print-brief team-1234)
-assert_eq "linear id is case-insensitive" "$out" "$brief"
+out=$("$WT" --print-brief PR-1284)
+assert_eq "id-shaped filename -> brief path" "$out" "$idbrief"
+
+out=$("$WT" --print-brief pr-1284)
+assert_eq "id-shaped arg is case-insensitive" "$out" "$idbrief"
 
 mkdir -p "$TICKETS_DIR/billing/billing-epic"
 printf '# epic\n' > "$TICKETS_DIR/billing/billing-epic/_epic.md"

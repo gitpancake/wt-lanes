@@ -14,7 +14,7 @@ The board (`~/.tmux/agent-board.sh`) parses the code and colors the row by class
 | `verify`         | red    | verify-subagent rejected evidence; can't claim done.          |
 | `scope`          | red    | Scope creep detected; needs rescope decision.                 |
 | `external`       | yellow | External service / API down or rate-limited.                  |
-| `review`         | dim    | PR up, review didn't land within the lane's poll window.      |
+| `review`         | dim    | PR up, but the review loop stalled: CI red for a cause outside the diff, or findings that need a human call. |
 | `input`          | red    | Fallback. Notification fired with no explicit code.           |
 
 ## Examples
@@ -26,8 +26,8 @@ lane-pause.sh test-loop "auth.test.ts fails on token refresh, 4 attempts"
 lane-pause.sh merge-conflict "rebase onto main, 3 files in db/migrations"
 lane-pause.sh verify "verify-subagent: build output didn't include new route"
 lane-pause.sh scope "ticket asks for SSO, plan only covers password auth"
-lane-pause.sh external "Linear MCP returning 503"
-lane-pause.sh review "PR #1284 open, review pending"
+lane-pause.sh external "upstream API returning 503"
+lane-pause.sh review "PR #1284: e2e check red on a missing repo secret, not the diff"
 ```
 
 ## HANDOFF (not a pause code)

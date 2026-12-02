@@ -10,13 +10,11 @@
 #   wt --print-brief <task-slug-or-ticket>         # resolve + print the brief path, then exit
 #
 # Single-lane behavior:
-#   The task arg resolves to a brief, in order: Linear id (frontmatter `linear:`),
-#   then slug (filename), then epic folder name. Contract: $TICKETS_DIR/README.md
+#   The task arg resolves to a brief, in order: slug (filename), then epic folder
+#   name. Contract: $TICKETS_DIR/README.md
 #   ($TICKETS_DIR defaults to ~/.claude/tickets; the zsh chpwd hook scopes it to
 #   ~/.claude/tickets/<project>/ inside a repo).
 #   wt auth-refactor                # slug → $TICKETS_DIR/<area>/auth-refactor.md
-#   wt TEAM-1234                    # Linear id → brief whose frontmatter `linear:` matches
-#                                   (the brief must already exist locally — /scope it if not)
 #   wt raw-throwaway-slug           # slug with no brief → worktree only, no auto-kickoff
 #   wt billing-epic                 # epic folder slug → _epic.md brief
 #   wt auth-refactor-round-2        # trailing descriptor → 2nd lane on the same brief
@@ -133,12 +131,7 @@ follow_tombstone() {
   printf '%s' "$f"
 }
 
-# Find a brief whose frontmatter `linear:` field equals <ID>.
-find_ticket_by_linear() {
-  grep -rlE "^linear:[[:space:]]+$1[[:space:]]*$" "$TICKETS_DIR" --include='*.md' 2>/dev/null | head -1
-}
-
-# Find a brief file named <slug>.md (also matches legacy <ID>.md files mid-migration).
+# Find a brief file named <slug>.md (also matches an id-shaped <ID>.md filename).
 find_ticket_file() {
   find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1
 }
@@ -152,19 +145,8 @@ find_epic_dir() {
   return 1
 }
 
-# Read the frontmatter `linear:` id from a brief (empty if none — i.e. a draft).
-read_linear_id() {
-  awk '
-    /^---[[:space:]]*$/ { fm++; next }
-    fm == 1 && /^linear:/ {
-      sub(/^linear:[[:space:]]*/, ""); gsub(/[[:space:]]/, ""); print; exit
-    }
-    fm >= 2 { exit }
-  ' "$1" 2>/dev/null | tr '[:lower:]' '[:upper:]'
-}
-
-# Resolve a bare id-or-slug to a brief. Order: Linear id (frontmatter) → slug
-# (filename) → epic folder name. Sets ticket_file + is_epic. 0 = hit, 1 = miss.
+# Resolve a bare id-or-slug to a brief. Order: slug (filename) → epic folder
+# name. Sets ticket_file + is_epic. 0 = hit, 1 = miss.
 resolve_brief() {
   local cand=$1 cand_upper f d
   cand_upper=$(printf '%s' "$cand" | tr '[:lower:]' '[:upper:]')
@@ -172,8 +154,7 @@ resolve_brief() {
   is_epic=0
 
   if [[ "$cand" =~ ^[A-Za-z]+-[0-9]+$ ]]; then
-    f=$(find_ticket_by_linear "$cand_upper")
-    [[ -z "$f" ]] && f=$(find_ticket_file "$cand_upper")   # legacy <ID>.md fallback
+    f=$(find_ticket_file "$cand_upper")   # id-shaped <ID>.md filename
     if [[ -n "$f" ]]; then
       ticket_file=$(follow_tombstone "$f")
       [[ "$(basename "$ticket_file")" == "_epic.md" ]] && is_epic=1
@@ -213,9 +194,10 @@ derive_descriptor_from_ticket() {
   printf '%s' "$desc"
 }
 
-# Resolve <raw> to a brief + worktree slug.
-#   TEAM-1234              → resolve by Linear id; slug = the brief's own slug
-#   TEAM-1234-pr-feedback  → resolve TEAM-1234; slug = team-1234-pr-feedback (2nd lane on it)
+# Resolve <raw> to a brief + worktree slug. An id-shaped arg is the pseudo-ticket
+# /address-feedback writes (PR-<N>), not a tracker id — there is no tracker.
+#   PR-1284                → slug = pr-1284; the plan at ~/.claude/plans/PR-1284.md drives it
+#   PR-1284-round-2        → slug = pr-1284-round-2 (2nd lane on the same plan)
 #   auth-refactor          → resolve by slug, then epic folder name; slug = arg as-is
 ticket=""
 slug=""
@@ -239,7 +221,7 @@ if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
     elif [[ -n "$ticket_file" ]]; then
       base=$(basename "$ticket_file" .md)
       if [[ "$base" == "$ticket" ]]; then
-        # Legacy <ID>.md brief — derive a descriptor from its title.
+        # Brief named after the id — derive a descriptor from its title.
         descriptor=$(derive_descriptor_from_ticket "$ticket_file" || true)
         [[ -n "$descriptor" ]] && slug="${ticket_lower}-${descriptor}" || slug="$ticket_lower"
       else
@@ -254,7 +236,6 @@ else
   plan_slug="$slug"
   resolve_brief "$slug" || true
   [[ -n "$ticket_file" && "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
-  [[ -n "$ticket_file" ]] && ticket=$(read_linear_id "$ticket_file")
 fi
 
 # --print-brief: resolve only, print the brief path, exit. /pickup calls this so
@@ -378,7 +359,7 @@ spawn_lane() {
   fi
 
   # Concurrency cap. Each active lane fans out workflow subagents plus repeated
-  # typecheck/test runs (a cartage-agent `tsc --noEmit` peaks ~5.4GB); 3+
+  # typecheck/test runs (a big monorepo's `tsc --noEmit` can peak ~5.4GB); 3+
   # concurrent lanes swap-thrash the 16GB cockpit (2026-07-14: load avg 20,
   # 3.4GB swap used). Running lanes are counted by their claude-lane
   # fingerprint (--mcp-config mcp.lane.json). WT_MAX_LANES=0 disables.
@@ -552,12 +533,12 @@ JSON
 # its brief/plan and the harness's own instruction file; this prompt only
 # carries lane-lifecycle rules the agent can't derive from those.
 
-review_rule="The lane OWNS its review feedback loop end-to-end. After /ship posts the review trigger (mandatory — the single allowed \`gh pr comment\`), WAIT for the review: poll \`gh api repos/{owner}/{repo}/issues/<PR>/comments\` (the bot replies as a plain issue comment — match author chuck-noland[bot] + body starting '**Chuck finished'; the section header varies, do not match on it — NEVER a GitHub Review object; reviews/reviewDecision stay empty forever, do not poll those). Poll with \`sleep 90\` between checks, up to 10 attempts (~15 min); reviews typically land in 2-3 min. When it lands, address EVERY finding — blockers (🔴) through advisory/nits — directly on the PR branch: fix, commit, push. A finding you judge wrong → one-line rebuttal in the final report, never a PR comment. Never post findings or replies to the PR conversation yourself (\`gh pr review --comment\` or any other \`gh\` write). Repo has no reviewer per repo policy → skip the loop."
+review_rule="The lane OWNS its review loop end-to-end, and that loop is /code-review in this session — there is no review bot, no @-tag trigger and nothing to poll for. After /ship-pr opens the PR, run /code-review on the branch diff (origin/main...HEAD) and judge EVERY finding: fix the valid ones (blockers first, then nits) directly on the PR branch — fix, commit, push. A finding you judge wrong → one-line rebuttal with its evidence in ## Local notes and in the final report, never a PR comment. Re-run /code-review once after a fix pass that touched logic; a third round means you are iterating on yourself — stop. Never post findings or replies to the PR conversation yourself (\`gh pr review --comment\` or any other \`gh\` write). CI still gates the head: wait for the check-runs on the final sha (one \`gh pr checks <PR> --watch\` call under Monitor) before finishing."
 
-stop_rule="The lane is done ONLY when the PR is open AND all review feedback is addressed + pushed (or review skipped per repo policy). Then run \`~/.claude/scripts/lane-done.sh\` as your final tool call — it marks the lane DONE and flashes the tmux window green. Review never arrives within the poll window → \`lane-pause.sh review 'PR #<N> review pending'\` and stop; do NOT claim done. Genuine blocker (ambiguity not in the brief/plan, repeated test failure same root cause, missing credential) → stop and report."
+stop_rule="The lane is done ONLY when the PR is open, every /code-review finding is addressed + pushed, and CI is green on the final sha. Then run \`~/.claude/scripts/lane-done.sh\` as your final tool call — it marks the lane DONE and flashes the tmux window green (it refuses a red head). CI red on the final sha for a cause outside your diff, after one honest attempt → \`lane-pause.sh review 'PR #<N>: <the red check> — <why it is not the diff>'\` and stop; do NOT claim done. Genuine blocker (ambiguity not in the brief/plan, repeated test failure same root cause, missing credential) → stop and report."
 
 if [[ "${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}" == *claude* ]]; then
-  harness_rule="Cross-layer slice or layer-specialist work? Dispatch the matching subagent (backend / frontend / infra) via the Agent tool — do not impersonate it inline — and inline shared setup VALUES (tokens, env, IDs) into the agent prompt so siblings never re-derive them; anything poll-shaped is ONE timeout/until Bash loop, never repeated calls. Read economy: grep first, Read with offset/limit; after an Edit the result is already in context — never full-file re-read, especially test files between tdd cycles. Past ~240K context (a non-blocking nudge fires at 260K/320K/380K): if implementation is shipped and only the review loop remains, do NOT hand off — finish the loop (one poll + one feedback pass) and lane-done.sh. Otherwise wrap the in-flight slice, commit, run /handoff, then run ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call and stop — the lane runner respawns a fresh session that /resumes the doc and continues the brief, including a pending review loop. Do not compact."
+  harness_rule="Cross-layer slice or layer-specialist work? Dispatch the matching subagent (backend / frontend / infra) via the Agent tool — do not impersonate it inline — and inline shared setup VALUES (tokens, env, IDs) into the agent prompt so siblings never re-derive them; anything poll-shaped is ONE timeout/until Bash loop, never repeated calls. Read economy: grep first, Read with offset/limit; after an Edit the result is already in context — never full-file re-read, especially test files between tdd cycles. Past ~240K context (a non-blocking nudge fires at 260K/320K/380K): if implementation is shipped and only the review loop remains, do NOT hand off — finish it (one /code-review + one fix pass) and lane-done.sh. Otherwise wrap the in-flight slice, commit, run /handoff, then run ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call and stop — the lane runner respawns a fresh session that /resumes the doc and continues the brief, including a pending review loop. Do not compact."
   resume_template="Autonomous mode, resumed after a context handoff ({N}/{MAX}). Run /resume with the handoff doc at {DOC} — it carries the lane state; re-read the brief it points to before acting. Continue the work end-to-end, including any pending review loop. ${review_rule} ${stop_rule} If context forces another handoff: /handoff, then ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call."
 else
   harness_rule="Use Pi-native session discipline: /compact when context grows but the active path is coherent, /handoff before strategy changes. Load the matching Pi skill (tdd, diagnose, handoff) for specialized work."
@@ -572,12 +553,12 @@ if [[ "$mode" == "single" ]]; then
 
   initial=""
   if [[ -n "$ticket_file" ]]; then
-    initial="Autonomous mode. Brief at ${ticket_file}. Read it. Plan slices inline — no separate scoping pass; the brief was sharpened in /scope, do not re-grill. Every behavior-changing slice: invoke the tdd skill via the Skill tool (red-green-refactor) — write the failing test first, then make it pass; do not freestyle the loop from memory. Per slice: type-check + tests (use the project's test command), commit per layer (schema → backend → frontend). ${harness_rule} After the final slice, run /ship to open the PR and trigger review. ${review_rule} ${stop_rule} No inter-slice confirmation."
+    initial="Autonomous mode. Brief at ${ticket_file}. Read it. Plan slices inline — no separate scoping pass; the brief was sharpened in /scope, do not re-grill. Every behavior-changing slice: invoke the tdd skill via the Skill tool (red-green-refactor) — write the failing test first, then make it pass; do not freestyle the loop from memory. Per slice: type-check + tests (use the project's test command), commit per layer (schema → backend → frontend). ${harness_rule} After the final slice, run /ship-pr to open the PR. ${review_rule} ${stop_rule} No inter-slice confirmation."
   elif [[ -f "$HOME/.claude/plans/${plan_slug}.md" ]]; then
     # No ticket brief, but a plan exists (e.g. /address-feedback writes
     # ~/.claude/plans/PR-<num>-feedback.md). Drive the lane off the plan.
     plan="$HOME/.claude/plans/${plan_slug}.md"
-    initial="Autonomous mode. Plan at ${plan}. Read it — it carries its own Done-when. Implement every slice end-to-end: per slice run type-check + tests, commit per layer. ${harness_rule} Follow the plan's Done-when for shipping — \`/ship\`, or \`/ship <PR#>\` to re-review an existing PR. ${review_rule} ${stop_rule}"
+    initial="Autonomous mode. Plan at ${plan}. Read it — it carries its own Done-when. Implement every slice end-to-end: per slice run type-check + tests, commit per layer. ${harness_rule} Follow the plan's Done-when for shipping — \`/ship-pr\`, or \`/ship-pr <PR#>\` to re-review an existing PR. ${review_rule} ${stop_rule}"
   elif [[ -n "$ticket" ]]; then
     initial="Autonomous mode. No brief found for ${ticket} — and no plan at ~/.claude/plans/${plan_slug}.md. Tell the user to /scope it first, then stop. Do not invent a brief."
   fi
@@ -588,7 +569,7 @@ fi
 
 # ---- DAG modes -------------------------------------------------------------
 
-[[ -z "$ticket" ]] && { echo "wt: --dag/--resolve requires a Linear-style ticket ID" >&2; exit 1; }
+[[ -z "$ticket" ]] && { echo "wt: --dag/--resolve requires an id-shaped task arg (e.g. PR-1284)" >&2; exit 1; }
 
 dag_parser="$HOME/.claude/scripts/dag-parse.sh"
 
@@ -615,7 +596,7 @@ case "$parse_rc" in
     wt_path="$wt_dir/$slug"
     branch="${type_prefix}/${slug}"
     plan="$HOME/.claude/plans/${plan_slug}.md"
-    initial="Autonomous mode. Plan at ${plan}. Read it. Implement every slice end-to-end: per slice run type-check + tests, commit per layer, then move on. ${harness_rule} After the final slice, run /ship. ${review_rule} ${stop_rule}"
+    initial="Autonomous mode. Plan at ${plan}. Read it. Implement every slice end-to-end: per slice run type-check + tests, commit per layer, then move on. ${harness_rule} After the final slice, run /ship-pr. ${review_rule} ${stop_rule}"
     spawn_lane "$slug" "$branch" "$wt_path" "$initial" "$ticket"
     exit 0
     ;;
@@ -637,7 +618,7 @@ if [[ "$slice_count" -le 1 ]]; then
   wt_path="$wt_dir/$slug"
   branch="${type_prefix}/${slug}"
   plan="$HOME/.claude/plans/${plan_slug}.md"
-  initial="Autonomous mode. Plan at ${plan}. Single-slice plan. Implement it, run /ship. ${review_rule} ${stop_rule}"
+  initial="Autonomous mode. Plan at ${plan}. Single-slice plan. Implement it, run /ship-pr. ${review_rule} ${stop_rule}"
   spawn_lane "$slug" "$branch" "$wt_path" "$initial" "$ticket"
   exit 0
 fi
@@ -765,6 +746,6 @@ for i in "${spawn_idx[@]}"; do
   s_branch="${branches[$i]}"
   s_slug="${slug}-${s_id}"
   s_wt="$wt_dir/${s_slug}"
-  s_initial="Autonomous mode, DAG slice. Plan at ${plan_path}. Implement slice ${s_id} (${s_name}) only. Per-layer commits, run type-check + tests. After the slice is committed and pushed, STOP — do not run /ship and do not start another slice. The DAG resolver (\`wt --resolve ${ticket}\`) will re-spawn the next ready set after this slice merges. ${review_rule}"
+  s_initial="Autonomous mode, DAG slice. Plan at ${plan_path}. Implement slice ${s_id} (${s_name}) only. Per-layer commits, run type-check + tests. After the slice is committed and pushed, STOP — do not run /ship-pr and do not start another slice. The DAG resolver (\`wt --resolve ${ticket}\`) will re-spawn the next ready set after this slice merges. ${review_rule}"
   spawn_lane "$s_slug" "$s_branch" "$s_wt" "$s_initial" "${ticket}-${s_id}"
 done

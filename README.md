@@ -97,8 +97,6 @@ Red = needs attention, yellow = external dep, green = active or done.
 
 - **[`tix`](https://github.com/gitpancake/tix)** — ticket TUI. `wt <slug>` resolves
   against `$TICKETS_DIR`. Tix's `p` key pickups call back into `wt`.
-- **Linear** — `wt <linear-id>` resolves the ID against `linear:` frontmatter in
-  your tickets and spawns a lane on it.
 
 ## Layout
 

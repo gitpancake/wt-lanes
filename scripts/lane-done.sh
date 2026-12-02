@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Mark the lane finished: agent-state → DONE, lane's tmux window flashes then
-# stays green. The lane agent runs this as its FINAL tool call, after the PR's
-# review feedback is fully addressed + pushed (or review skipped per repo
-# policy). Safe outside tmux — the state write still happens.
+# stays green. The lane agent runs this as its FINAL tool call, once the PR is
+# open, every /code-review finding is addressed + pushed, and CI is green on the
+# head sha. Safe outside tmux — the state write still happens.
 #
 # Window resolution: $TMUX_PANE (authoritative — the lane agent's own pane),
 # falling back to the .claude/tmux-window label wt stamped at spawn.
