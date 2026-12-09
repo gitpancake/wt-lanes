@@ -10,11 +10,13 @@
 #   wt --print-brief <task-slug-or-ticket>         # resolve + print the brief path, then exit
 #
 # Single-lane behavior:
-#   The task arg resolves to a brief, in order: slug (filename), then epic folder
-#   name. Contract: $TICKETS_DIR/README.md
+#   The task arg resolves to a brief, in order: Linear id (frontmatter `linear:`),
+#   then slug (filename), then epic folder name. Contract: $TICKETS_DIR/README.md
 #   ($TICKETS_DIR defaults to ~/.claude/tickets; the zsh chpwd hook scopes it to
 #   ~/.claude/tickets/<project>/ inside a repo).
 #   wt auth-refactor                # slug → $TICKETS_DIR/<area>/auth-refactor.md
+#   wt HEN-123                      # Linear id → brief whose frontmatter `linear:` matches;
+#                                   the lane's slug is the brief's own filename slug
 #   wt raw-throwaway-slug           # slug with no brief → worktree only, no auto-kickoff
 #   wt billing-epic                 # epic folder slug → _epic.md brief
 #   wt auth-refactor-round-2        # trailing descriptor → 2nd lane on the same brief
@@ -140,6 +142,11 @@ follow_tombstone() {
   printf '%s' "$f"
 }
 
+# Find a brief whose frontmatter `linear:` field equals <ID>.
+find_ticket_by_linear() {
+  grep -rlE "^linear:[[:space:]]+$1[[:space:]]*$" "$TICKETS_DIR" --include='*.md' 2>/dev/null | head -1
+}
+
 # Find a brief file named <slug>.md (also matches an id-shaped <ID>.md filename).
 find_ticket_file() {
   find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1
@@ -154,8 +161,8 @@ find_epic_dir() {
   return 1
 }
 
-# Resolve a bare id-or-slug to a brief. Order: slug (filename) → epic folder
-# name. Sets ticket_file + is_epic. 0 = hit, 1 = miss.
+# Resolve a bare id-or-slug to a brief. Order: Linear id (frontmatter) → slug
+# (filename) → epic folder name. Sets ticket_file + is_epic. 0 = hit, 1 = miss.
 resolve_brief() {
   local cand=$1 cand_upper f d
   cand_upper=$(printf '%s' "$cand" | tr '[:lower:]' '[:upper:]')
@@ -163,7 +170,8 @@ resolve_brief() {
   is_epic=0
 
   if [[ "$cand" =~ ^[A-Za-z]+-[0-9]+$ ]]; then
-    f=$(find_ticket_file "$cand_upper")   # id-shaped <ID>.md filename
+    f=$(find_ticket_by_linear "$cand_upper")
+    [[ -z "$f" ]] && f=$(find_ticket_file "$cand_upper")   # id-shaped <ID>.md filename
     if [[ -n "$f" ]]; then
       ticket_file=$(follow_tombstone "$f")
       [[ "$(basename "$ticket_file")" == "_epic.md" ]] && is_epic=1
@@ -203,8 +211,10 @@ derive_descriptor_from_ticket() {
   printf '%s' "$desc"
 }
 
-# Resolve <raw> to a brief + worktree slug. An id-shaped arg is the pseudo-ticket
-# /address-feedback writes (PR-<N>), not a tracker id — there is no tracker.
+# Resolve <raw> to a brief + worktree slug. An id-shaped arg is a Linear id
+# or the pseudo-ticket /address-feedback writes (PR-<N>).
+#   HEN-123                → resolve by `linear:` frontmatter; slug = the brief's own slug
+#   HEN-123-round-2        → slug = hen-123-round-2 (2nd lane on the same brief)
 #   PR-1284                → slug = pr-1284; the plan at ~/.claude/plans/PR-1284.md drives it
 #   PR-1284-round-2        → slug = pr-1284-round-2 (2nd lane on the same plan)
 #   auth-refactor          → resolve by slug, then epic folder name; slug = arg as-is

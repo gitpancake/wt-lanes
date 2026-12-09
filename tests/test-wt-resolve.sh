@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# wt --print-brief: the slug/id-shaped/epic/tombstone resolution table.
+# wt --print-brief: the slug/linear-id/id-shaped/epic/tombstone resolution table.
 source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 WT="$REPO_DIR/bin/wt"
@@ -12,6 +12,15 @@ printf -- '---\ntitle: Auth refactor\n---\nbody\n' > "$brief"
 out=$("$WT" --print-brief auth-refactor)
 assert_rc "slug hit -> rc 0" $? 0
 assert_eq "slug -> brief path" "$out" "$brief"
+
+linked="$TICKETS_DIR/auth/fix-auth-timeout.md"
+printf -- '---\ntitle: Fix auth timeout\nlinear: HEN-123\n---\nbody\n' > "$linked"
+
+out=$("$WT" --print-brief HEN-123)
+assert_eq "linear id (frontmatter) -> brief path" "$out" "$linked"
+
+out=$("$WT" --print-brief hen-123)
+assert_eq "linear id is case-insensitive" "$out" "$linked"
 
 idbrief="$TICKETS_DIR/auth/PR-1284.md"
 printf -- '---\ntitle: PR feedback\n---\nbody\n' > "$idbrief"
