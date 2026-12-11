@@ -198,15 +198,17 @@ one does and where to get it.
 
 | Name | What it does | Where to get it |
 |---|---|---|
-| `tdd` skill | The agent writes a failing test, makes it pass, tidies up, and repeats. | [mattpocock/skills → tdd](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd) |
-| `/handoff` | When a session is nearly full, the agent writes a note so that a fresh agent can carry on. | [mattpocock/skills → handoff](https://github.com/mattpocock/skills/tree/main/skills/productivity/handoff), explained at [aihero.dev/skills-handoff](https://aihero.dev/skills-handoff) |
-| `/resume` | A fresh agent reads that note and continues the work. | Not published. It is a short command you can write yourself: find the newest handoff note, read it, check that the branch still matches it, and carry on. |
+| `tdd` skill | The agent writes a failing test, makes it pass, tidies up, and repeats. | [mattpocock/skills → tdd](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd). Video: [5 Claude Code skills I use every single day](https://www.youtube.com/watch?v=EJyuu6zlQCg) |
+| `/handoff` | When a session is nearly full, the agent writes a note so that a fresh agent can carry on. | [mattpocock/skills → handoff](https://github.com/mattpocock/skills/tree/main/skills/productivity/handoff), explained at [aihero.dev/skills-handoff](https://aihero.dev/skills-handoff). Video: [/handoff is my new favourite skill](https://www.youtube.com/watch?v=dtAJ2dOd3ko) |
+| `/resume` | A fresh agent reads that note and continues the work. | Not published. It is a short command you can write yourself: find the newest handoff note, read it, check that the branch still matches it, and carry on. The handoff video above shows the idea. |
 | `/ship-pr` | The agent commits, pushes, opens the pull request, and starts a review of it. | Not published yet. The [`pr` skill](https://github.com/mattpocock/skills/tree/main/skills/engineering/pr) in mattpocock/skills covers writing the pull request description. |
 | `/code-review` | The agent reviews its own change for bugs. | Ships with Claude Code. |
 
 I learned most of this way of working from
 [Matt Pocock](https://github.com/mattpocock/skills), and my `tdd` and `handoff`
-skills started as his. To install his set in Claude Code:
+skills started as his. His video
+[A complete AI Coding workflow, end-to-end](https://www.youtube.com/watch?v=M6mYodf0dJM)
+walks through the whole set. To install it in Claude Code:
 
 ```bash
 claude plugin install mattpocock-skills@claude-plugins-official
