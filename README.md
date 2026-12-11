@@ -18,6 +18,19 @@ Claude Code from "one terminal window" into "an arbitrary number of fire-and-for
 lanes you can see at a glance." The unit of work is a git worktree on its own
 branch, driven by its own agent session, observable from a pinned status board.
 
+If you are setting this up for the first time, four words carry most of this
+page:
+
+- A **ticket** (or **brief**) is a text file that describes one piece of work
+  and what done looks like.
+- A **worktree** is a second copy of your repository on its own branch. It is a
+  git feature, and it lets several agents work at once without touching each
+  other's files.
+- **tmux** is a program that keeps several terminal windows open inside one
+  terminal and lets you switch between them.
+- A **lane** is one agent working on one ticket in its own worktree and its own
+  tmux window.
+
 The pieces:
 
 | Piece | Role |
@@ -167,13 +180,43 @@ resolution and dry-run spawn derivation, and wt-gc's safety gates
 
 ## What you bring yourself
 
-`wt` starts the agent, hands it the brief, and shows you its state. How the
-agent then does the work is not in this repo. The kickoff prompt `wt` sends a
-Claude lane names a `tdd` skill and the slash commands `/ship-pr`,
-`/code-review`, `/handoff` and `/resume`. `/code-review` ships with Claude
-Code; the others come from your own Claude Code config. Without them the lane
-still gets its worktree, branch, tab colour and board row, and the agent does
-the best it can with the brief alone.
+`wt` starts an agent, hands it a ticket, and shows you what state it is in. It
+does not tell the agent how to do the work. That part comes from skills and
+slash commands, which live in your own Claude Code config and not in this repo.
+
+If those words are new:
+
+- A **skill** is a text file of instructions that the agent opens when a task
+  calls for it.
+- A **slash command** is a saved prompt with a name. You run it by typing a
+  forward slash and the name, like `/handoff`.
+
+Both live under `~/.claude/` on your machine.
+
+The first message `wt` sends a new agent names five of them. This is what each
+one does and where to get it.
+
+| Name | What it does | Where to get it |
+|---|---|---|
+| `tdd` skill | The agent writes a failing test, makes it pass, tidies up, and repeats. | [mattpocock/skills → tdd](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd) |
+| `/handoff` | When a session is nearly full, the agent writes a note so that a fresh agent can carry on. | [mattpocock/skills → handoff](https://github.com/mattpocock/skills/tree/main/skills/productivity/handoff), explained at [aihero.dev/skills-handoff](https://aihero.dev/skills-handoff) |
+| `/resume` | A fresh agent reads that note and continues the work. | Not published. It is a short command you can write yourself: find the newest handoff note, read it, check that the branch still matches it, and carry on. |
+| `/ship-pr` | The agent commits, pushes, opens the pull request, and starts a review of it. | Not published yet. The [`pr` skill](https://github.com/mattpocock/skills/tree/main/skills/engineering/pr) in mattpocock/skills covers writing the pull request description. |
+| `/code-review` | The agent reviews its own change for bugs. | Ships with Claude Code. |
+
+I learned most of this way of working from
+[Matt Pocock](https://github.com/mattpocock/skills), and my `tdd` and `handoff`
+skills started as his. To install his set in Claude Code:
+
+```bash
+claude plugin install mattpocock-skills@claude-plugins-official
+```
+
+Then run `/setup-matt-pocock-skills` once in each repo you use them in.
+
+If you have none of these, a lane still gets its own copy of the code, its
+branch, its tab colour and its row on the board, and the agent does what it can
+from the ticket alone.
 
 ## Non-goals
 
