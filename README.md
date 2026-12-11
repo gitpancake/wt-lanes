@@ -200,8 +200,8 @@ one does and where to get it.
 |---|---|---|
 | `tdd` skill | The agent writes a failing test, makes it pass, tidies up, and repeats. | [mattpocock/skills → tdd](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd). Video: [5 Claude Code skills I use every single day](https://www.youtube.com/watch?v=EJyuu6zlQCg) |
 | `/handoff` | When a session is nearly full, the agent writes a note so that a fresh agent can carry on. | [mattpocock/skills → handoff](https://github.com/mattpocock/skills/tree/main/skills/productivity/handoff), explained at [aihero.dev/skills-handoff](https://aihero.dev/skills-handoff). Video: [/handoff is my new favourite skill](https://www.youtube.com/watch?v=dtAJ2dOd3ko) |
-| `/resume` | A fresh agent reads that note and continues the work. | Not published. It is a short command you can write yourself: find the newest handoff note, read it, check that the branch still matches it, and carry on. The handoff video above shows the idea. |
-| `/ship-pr` | The agent commits, pushes, opens the pull request, and starts a review of it. | Not published yet. The [`pr` skill](https://github.com/mattpocock/skills/tree/main/skills/engineering/pr) in mattpocock/skills covers writing the pull request description. |
+| `/resume` | A fresh agent reads that note and continues the work. | [claude-config → commands/resume.md](https://github.com/gitpancake/claude-config/blob/main/commands/resume.md). The handoff video above shows the idea. |
+| `/ship-pr` | The agent commits, pushes, opens the pull request, and starts a review of it. | [claude-config → commands/ship-pr.md](https://github.com/gitpancake/claude-config/blob/main/commands/ship-pr.md) |
 | `/code-review` | The agent reviews its own change for bugs. | Ships with Claude Code. |
 
 I learned most of this way of working from
@@ -215,6 +215,9 @@ claude plugin install mattpocock-skills@claude-plugins-official
 ```
 
 Then run `/setup-matt-pocock-skills` once in each repo you use them in.
+
+My own versions of all of these, and the rest of my Claude Code setup, are in
+[gitpancake/claude-config](https://github.com/gitpancake/claude-config).
 
 If you have none of these, a lane still gets its own copy of the code, its
 branch, its tab colour and its row on the board, and the agent does what it can
