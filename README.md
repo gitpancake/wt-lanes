@@ -1,7 +1,7 @@
 # wt-lanes
 
-Parallel autonomous lanes for Pi — a worktree per ticket, a tmux pane
-per lane, one status board that watches them all.
+Parallel autonomous lanes for Claude Code — a worktree per ticket, a tmux
+window per lane, one status board that watches them all.
 
 ```
 LANES                         STATE              CTX
@@ -14,22 +14,22 @@ sla-tracking                  WAITING:review     32K
 ## What it is
 
 A small bundle of bash + tmux glue (plus a python status board) that turns
-Pi from "one terminal window" into "an arbitrary number of fire-and-forget
+Claude Code from "one terminal window" into "an arbitrary number of fire-and-forget
 lanes you can see at a glance." The unit of work is a git worktree on its own
-branch, driven by its own Pi session, observable from a pinned status board.
+branch, driven by its own agent session, observable from a pinned status board.
 
 The pieces:
 
 | Piece | Role |
 |---|---|
-| `wt <slug>` | Spawner. Creates a worktree, a branch, an agent-state file, and a tmux window/pane running `pi --model openai-codex/gpt-5.5`. The lane is fire-and-forget from there. |
+| `wt <slug>` | Spawner. Creates a worktree, a branch, an agent-state file, and a tmux window/pane running `claude` (or whatever `WT_CLAUDE` / `WT_AGENT_CMD` names). The lane is fire-and-forget from there. |
 | `wt-gc` | Reaper. Cleans up lanes whose worktree is gone or whose agent pid is dead. |
 | `agent-board` | The status board. Reads every lane's `agent-state` file, renders one row per lane, color-coded. Pin it in a tmux pane. |
 | `lane-watch` | Per-lane monitor pane. Renders one lane's state + git status. Attached automatically by `wt`. |
 | `lane-paint` | Tab painter. Colours each lane's tmux tab by state, so a lane that is blocked on you is visible from any window without opening anything. |
 | `lane-menu` | Jump menu (`prefix + a`). Every live lane, sorted blockers-first, with the reason it stopped; pick one to jump straight to it. `prefix + b` goes to the next blocked lane. |
 | `lane-pause` | Manual state writer. Call from inside a lane to record why you've paused (`review`, `ambiguity`, `creds`, etc.). |
-| Hooks | `agent-state-active`, `agent-state-idle`, `agent-state-waiting`, `precheck-stop` — optional legacy Claude Code hooks that keep the state file in sync with what the agent is actually doing. |
+| Hooks | `agent-state-active`, `agent-state-idle`, `agent-state-waiting`, `precheck-stop` — Claude Code hooks that keep the state file in sync with what the agent is actually doing. |
 
 ## Install
 
@@ -47,7 +47,7 @@ Uninstall: `~/.wt-lanes/uninstall.sh`.
 
 ### Dependencies
 
-Required: `bash`, `git`, `tmux`, [Pi](https://pi.dev).
+Required: `bash`, `git`, `tmux`, and an agent CLI — [Claude Code](https://claude.com/claude-code) by default.
 Optional: `jq`, `terminal-notifier` (macOS) / `notify-send` (linux).
 
 ## Quickstart
@@ -108,8 +108,10 @@ Red = needs attention, yellow = external dep, green = active or done.
 |---|---|---|
 | `WT_ROOTS` | `~/Documents/code` | Colon-separated roots agent-board + wt-gc scan for worktrees. |
 | `WT_LAYOUT` | `window` | `pane`, `window`, or `session` — how the lane attaches to tmux. |
-| `WT_PI_MODEL` | `openai-codex/gpt-5.5` | Pi model the lane uses. |
-| `WT_AGENT_CMD` | `pi --model $WT_PI_MODEL` | Full launch command override. |
+| `WT_CLAUDE` | `claude` | The Claude launcher a lane runs. Point it at a wrapper script to give lanes their own settings. |
+| `WT_AGENT_CMD` | (unset) | Full launch command override; wins over `WT_CLAUDE`. Use it to run another agent CLI, e.g. `WT_AGENT_CMD='pi ...'`. |
+| `WT_MAX_LANES` | `10` | Refuse to spawn past this many running lanes. `0` disables the cap. |
+| `WT_MAX_RESPAWNS` | `3` | How many times a lane is restarted after a context handoff before it is left for you. |
 | `WT_NO_WATCH` | (unset) | Set to `1` to skip the auto-attached monitor pane. |
 | `WT_TMUX_SESSION` | `wt` | When run outside tmux, which session to target. |
 | `WT_TICKET_SYNC` | (unset) | Optional executable invoked with the slug on lane spawn. Pair with [tix](https://github.com/gitpancake/tix). |
@@ -163,10 +165,20 @@ Covers dag-parse's exit-code contract, `wt`'s slug/ticket/epic/tombstone
 resolution and dry-run spawn derivation, and wt-gc's safety gates
 (age / dirty / unpushed / notify).
 
+## What you bring yourself
+
+`wt` starts the agent, hands it the brief, and shows you its state. How the
+agent then does the work is not in this repo. The kickoff prompt `wt` sends a
+Claude lane names a `tdd` skill and the slash commands `/ship-pr`,
+`/code-review`, `/handoff` and `/resume`. `/code-review` ships with Claude
+Code; the others come from your own Claude Code config. Without them the lane
+still gets its worktree, branch, tab colour and board row, and the agent does
+the best it can with the brief alone.
+
 ## Non-goals
 
-- Not a Pi prompt library. No slash commands, skills, or subagents
-  here — that belongs in a separate doctrine repo.
+- Not a prompt library. No slash commands, skills, or subagents
+  here — those belong in your own agent config.
 - Not a ticket system. See `tix`.
 - Not a windows-native tool. macOS + Linux only.
 
