@@ -431,10 +431,20 @@ count_live_lanes() {
 }
 
 # ---- lane spawn helper -----------------------------------------------------
+unclashed_label() {
+  local label=$1 fallback=$2
+  if [[ -n "${TMUX:-}" ]] && tmux list-windows -a -F '#{window_name}' 2>/dev/null | grep -qxF -- "$label"; then
+    printf '%s' "$fallback"
+  else
+    printf '%s' "$label"
+  fi
+}
+
 # Args: <slug> <branch> <wt_path> <initial-prompt-or-empty> [tmux-label]
 spawn_lane() {
   local s_slug=$1 s_branch=$2 s_wt=$3 s_initial=$4
-  local s_label="${5:-$s_slug}"
+  local s_label
+  s_label=$(unclashed_label "${5:-$s_slug}" "$s_slug")
 
   # Opportunistic reap from a TCC-granted shell: the launchd wt-gc job cannot
   # read ~/Documents (Operation not permitted) and silently considers 0 lanes.
@@ -497,6 +507,7 @@ spawn_lane() {
     echo "  branch:   $s_branch"
     echo "  base:     $lane_base_ref"
     echo "  worktree: $s_wt"
+    echo "  label:    $s_label"
     [[ -n "$s_initial" ]] && echo "  kickoff:  $s_initial"
     return 0
   fi
