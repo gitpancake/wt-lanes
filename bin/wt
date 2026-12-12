@@ -215,6 +215,7 @@ derive_descriptor_from_ticket() {
 # or the pseudo-ticket /address-feedback writes (PR-<N>).
 #   TEAM-123                → resolve by `linear:` frontmatter; slug = the brief's own slug
 #   TEAM-123-round-2        → slug = team-123-round-2 (2nd lane on the same brief)
+#   oauth-2-migration      → id miss, whole arg names a brief → that brief; slug = arg as-is
 #   PR-1284                → slug = pr-1284; the plan at ~/.claude/plans/PR-1284.md drives it
 #   PR-1284-round-2        → slug = pr-1284-round-2 (2nd lane on the same plan)
 #   auth-refactor          → resolve by slug, then epic folder name; slug = arg as-is

@@ -51,6 +51,14 @@ printf 'moved -> %s\n' "$target" > "$TICKETS_DIR/auth/old-name.md"
 out=$("$WT" --print-brief old-name)
 assert_eq "tombstone followed to target" "$out" "$target"
 
+mkdir -p "$TICKETS_DIR/auth/oauth-2-epic"
+printf '# epic\n' > "$TICKETS_DIR/auth/oauth-2-epic/_epic.md"
+out=$("$WT" --print-brief oauth-2-epic)
+assert_eq "id-shaped epic folder -> _epic.md" "$out" "$TICKETS_DIR/auth/oauth-2-epic/_epic.md"
+
+"$WT" --print-brief oauth-9-nothing >/dev/null 2>&1
+assert_rc "id-shaped miss -> rc 1" $? 1
+
 "$WT" --print-brief nothing-matches-this >/dev/null 2>&1
 assert_rc "miss -> rc 1" $? 1
 
