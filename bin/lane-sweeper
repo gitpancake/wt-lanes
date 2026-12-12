@@ -8,10 +8,12 @@
 #
 # Safety model is allowlist-only: a process is a candidate solely because its
 # command matches KILL_RE below AND its cwd is inside a */.claude/worktrees/*
-# path. Anything else — claude, tmux, git, bun install, dev servers, the user's
-# editor — is never a candidate, at any resource level.
+# path. Anything else — claude, tmux, git, bun install, dev servers (next dev,
+# vite, webpack serve, esbuild --service), watch modes (vitest/jest --watch),
+# the user's editor — is never a candidate, at any resource level.
 #
 # Usage: lane-sweeper [--dry-run] [--quiet]
+#        lane-sweeper --match <cmdline>   exit 0 if candidate, 1 if spared
 #
 # Env knobs:
 #   LANE_SWEEP_MIN_AGE   seconds before resource gates apply     (default 600)
@@ -24,10 +26,14 @@ set -u
 
 DRY_RUN=0
 QUIET=0
-for arg in "$@"; do
+MATCH_CMD=""
+MATCH_MODE=0
+while [[ $# -gt 0 ]]; do
+  arg="$1"; shift
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
     --quiet)   QUIET=1 ;;
+    --match)   MATCH_MODE=1; MATCH_CMD="${1:-}"; [[ $# -gt 0 ]] && shift ;;
     *) echo "lane-sweeper: unknown arg $arg" >&2; exit 2 ;;
   esac
 done
@@ -50,7 +56,16 @@ log() {
 KILL_RE='tsc --noEmit|tsc -b|typescript/bin/tsc|bun run type-check|bun run build|next build|next-router-worker|next-render-worker|vercel build|vercel-build|esbuild|webpack|turbopack|vitest|jest|playwright (test|run)|eslint|bun test|tsgo'
 
 # Deny net. Belt-and-braces against a matching substring inside a vital cmdline.
-DENY_RE='(^|/)claude( |$)|ClaudeCode\.app|share/claude/versions/|--dangerously-skip-permissions|bun install|bun add|tmux|sshd?( |$)|/git( |$)|Code Helper|node_modules/.bin/next dev|next dev'
+DENY_RE='(^|/)claude( |$)|ClaudeCode\.app|share/claude/versions/|--dangerously-skip-permissions|bun install|bun add|tmux|sshd?( |$)|/git( |$)|Code Helper|node_modules/.bin/next dev|next dev|esbuild.* --service|webpack-dev-server|webpack.* (serve|--watch)( |$)|(^|[/ ])vite(\.js)?( |$)|(vitest|jest).* (--watch|watch( |$))'
+
+is_candidate() {
+  ! grep -Eq "$DENY_RE" <<< "$1" && grep -Eq "$KILL_RE" <<< "$1"
+}
+
+if [[ "$MATCH_MODE" -eq 1 ]]; then
+  is_candidate "$MATCH_CMD"
+  exit $?
+fi
 
 etime_to_secs() {
   # [[dd-]hh:]mm:ss
