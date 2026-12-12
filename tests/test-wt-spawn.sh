@@ -147,7 +147,7 @@ printf '#!/usr/bin/env bash\ntouch "%s/gc-called"\n' "$TEST_TMP" > "$gc_stub_dir
 chmod +x "$gc_stub_dir/wt-gc"
 (cd "$repo" && env -u WT_SKIP_GC PATH="$gc_stub_dir:$PATH" "$WT" gc-probe >/dev/null)
 assert_eq "dry run does not call wt-gc" "$([[ -e "$TEST_TMP/gc-called" ]] && echo called || echo untouched)" "untouched"
-=======
+
 dag_home="$TEST_TMP/dag-home"
 mkdir -p "$dag_home/.claude/plans"
 ln -s "$REPO_DIR/scripts" "$dag_home/.claude/scripts"
@@ -192,6 +192,5 @@ git -C "$dag_repo" checkout -q main
 git -C "$dag_repo" branch -f feature/team-7 feature/team-7-s1
 out=$(resolve_dag)
 assert_contains "slice whose commits are in the feature ref is merged" "$out" "merged={ s1 }"
->>>>>>> 6eb973f (Keep a just-spawned slice out of wt --resolve's merged set)
 
 finish
