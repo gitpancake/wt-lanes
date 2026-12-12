@@ -454,7 +454,7 @@ spawn_lane() {
 
   # Opportunistic reap from a TCC-granted shell: the launchd wt-gc job cannot
   # read ~/Documents (Operation not permitted) and silently considers 0 lanes.
-  if [[ -z "${WT_SKIP_GC:-}" ]] && command -v wt-gc >/dev/null 2>&1; then
+  if [[ -z "${WT_SKIP_GC:-}" && "${WT_DRY_RUN:-}" != "1" ]] && command -v wt-gc >/dev/null 2>&1; then
     wt-gc --quiet --hours 24 >/dev/null 2>&1 || true
   fi
 
