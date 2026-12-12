@@ -823,6 +823,7 @@ fi
 is_merged() {
   local s_branch=$1
   git -C "$repo" rev-parse --verify "$s_branch" >/dev/null 2>&1 || return 1
+  [[ $(git -C "$repo" reflog show "$s_branch" 2>/dev/null | wc -l) -eq 1 ]] && return 1
   git -C "$repo" merge-base --is-ancestor "$s_branch" "$feature_ref" 2>/dev/null
 }
 
@@ -844,12 +845,13 @@ n=${#ids[@]}
 merged_ids=""
 inflight_ids=""
 for ((i=0; i<n; i++)); do
-  if is_merged "${branches[$i]}"; then
-    merged_ids="$merged_ids ${ids[$i]}"
-  fi
   s_wt="$wt_dir/${slug}-${ids[$i]}"
   if [[ -d "$s_wt" ]]; then
     inflight_ids="$inflight_ids ${ids[$i]}"
+    continue
+  fi
+  if is_merged "${branches[$i]}"; then
+    merged_ids="$merged_ids ${ids[$i]}"
   fi
 done
 

@@ -147,5 +147,51 @@ printf '#!/usr/bin/env bash\ntouch "%s/gc-called"\n' "$TEST_TMP" > "$gc_stub_dir
 chmod +x "$gc_stub_dir/wt-gc"
 (cd "$repo" && env -u WT_SKIP_GC PATH="$gc_stub_dir:$PATH" "$WT" gc-probe >/dev/null)
 assert_eq "dry run does not call wt-gc" "$([[ -e "$TEST_TMP/gc-called" ]] && echo called || echo untouched)" "untouched"
+=======
+dag_home="$TEST_TMP/dag-home"
+mkdir -p "$dag_home/.claude/plans"
+ln -s "$REPO_DIR/scripts" "$dag_home/.claude/scripts"
+cat > "$dag_home/.claude/plans/TEAM-7.md" <<'EOF'
+<!-- slice-dag:start -->
+slices:
+  - id: s1
+    name: first
+    needs: []
+    touches: [a.ts]
+  - id: s2
+    name: second
+    needs: [s1]
+    touches: [b.ts]
+<!-- slice-dag:end -->
+EOF
+dag_repo="$TEST_TMP/dag-repo"
+git init -q -b main "$dag_repo"
+git -C "$dag_repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$dag_repo" branch feature/team-7
+git -C "$dag_repo" branch feature/team-7-s1 feature/team-7
+dag_repo=$(cd "$dag_repo" && pwd -P)
+resolve_dag() { (cd "$dag_repo" && HOME="$dag_home" "$WT" --resolve TEAM-7 2>&1); }
+
+out=$(resolve_dag)
+assert_contains "slice branch at its base is not merged" "$out" "merged={ }"
+case "$out" in *"slug:     team-7-s2"*) spawned=yes ;; *) spawned=no ;; esac
+assert_eq "dependent of an uncommitted slice is not spawned" "$spawned" "no"
+
+mkdir -p "$dag_repo/.claude/worktrees/team-7-s1"
+git -C "$dag_repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "feature moves on"
+git -C "$dag_repo" checkout -q -b scratch
+git -C "$dag_repo" branch -f feature/team-7 scratch
+git -C "$dag_repo" checkout -q main
+out=$(resolve_dag)
+assert_contains "slice with a live worktree is in flight" "$out" "In flight: s1"
+
+rmdir "$dag_repo/.claude/worktrees/team-7-s1"
+git -C "$dag_repo" checkout -q feature/team-7-s1
+git -C "$dag_repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "s1 work"
+git -C "$dag_repo" checkout -q main
+git -C "$dag_repo" branch -f feature/team-7 feature/team-7-s1
+out=$(resolve_dag)
+assert_contains "slice whose commits are in the feature ref is merged" "$out" "merged={ s1 }"
+>>>>>>> 6eb973f (Keep a just-spawned slice out of wt --resolve's merged set)
 
 finish
