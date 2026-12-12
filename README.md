@@ -211,7 +211,7 @@ If those words are new:
 
 Both live under `~/.claude/` on your machine.
 
-The first message `wt` sends a new agent names five of them. This is what each
+The first message `wt` sends a new agent names six of them. This is what each
 one does and where to get it.
 
 | Name | What it does | Where to get it |
@@ -220,6 +220,7 @@ one does and where to get it.
 | `/handoff` | When a session is nearly full, the agent writes a note so that a fresh agent can carry on. | [mattpocock/skills → handoff](https://github.com/mattpocock/skills/tree/main/skills/productivity/handoff), explained at [aihero.dev/skills-handoff](https://aihero.dev/skills-handoff). Video: [/handoff is my new favourite skill](https://www.youtube.com/watch?v=dtAJ2dOd3ko) |
 | `/resume` | A fresh agent reads that note and continues the work. | [claude-config → commands/resume.md](https://github.com/gitpancake/claude-config/blob/main/commands/resume.md). The handoff video above shows the idea. |
 | `/ship-pr` | The agent commits, pushes, opens the pull request, and starts a review of it. | [claude-config → commands/ship-pr.md](https://github.com/gitpancake/claude-config/blob/main/commands/ship-pr.md) |
+| `/simplify` | Before it opens the pull request, the agent goes over its whole change and makes it simpler: it reuses code that should be shared, removes dead code and leftovers, and redoes any shortcut properly. | Ships with Claude Code. |
 | `/code-review` | The agent reviews its own change for bugs. | Ships with Claude Code. |
 
 I learned most of this way of working from
