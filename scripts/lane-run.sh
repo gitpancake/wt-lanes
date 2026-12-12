@@ -57,23 +57,24 @@ cd "$wt_path" || exit 1
 # gh failure → leave the state alone; this only upgrades certainty, never
 # invents it.
 finalize_if_shipped() {
-  local state branch merged sha repo checks
+  local state branch merged_heads sha repo checks
   state=$(head -n1 "$wt_path/.claude/agent-state" 2>/dev/null || true)
   case "$state" in DONE*|WAITING*|HANDOFF*) return 0 ;; esac
   command -v gh >/dev/null 2>&1 || return 0
   branch=$(git -C "$wt_path" branch --show-current 2>/dev/null)
   [[ -n "$branch" ]] || return 0
 
-  merged=$(gh pr list --head "$branch" --state merged --json number --jq 'length' 2>/dev/null)
-  if [[ "${merged:-0}" -ge 1 ]]; then
+  sha=$(git -C "$wt_path" rev-parse HEAD 2>/dev/null)
+  [[ -n "$sha" ]] || return 0
+  merged_heads=$(gh pr list --head "$branch" --state merged --json headRefOid --jq '.[].headRefOid' 2>/dev/null)
+  if printf '%s\n' "$merged_heads" | grep -qx "$sha"; then
     "$HOME/.claude/scripts/lane-done.sh"
     return 0
   fi
 
   [[ "$(gh pr list --head "$branch" --state open --json number --jq 'length' 2>/dev/null)" -ge 1 ]] || return 0
-  sha=$(git -C "$wt_path" rev-parse HEAD 2>/dev/null)
   repo=$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null)
-  [[ -n "$sha" && -n "$repo" ]] || return 0
+  [[ -n "$repo" ]] || return 0
   # At least one check-run ran, every one has completed, and all succeeded.
   checks=$(gh api "repos/$repo/commits/$sha/check-runs" \
     --jq '.check_runs as $all

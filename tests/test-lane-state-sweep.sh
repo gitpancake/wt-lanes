@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# lane-state-sweep: a stale lane resolves to DONE only when a merged PR's head
+# sha is the lane's HEAD.
+source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
+
+SWEEP="$REPO_DIR/scripts/lane-state-sweep.sh"
+sweep_home="$TEST_TMP/home"
+sweep_bin="$TEST_TMP/bin"
+lane="$TEST_TMP/code/proj/.claude/worktrees/lane"
+mkdir -p "$sweep_home" "$sweep_bin" "$lane/.claude"
+
+cat > "$sweep_bin/gh" <<STUB
+#!/usr/bin/env bash
+[[ -f "$TEST_TMP/gh-fails" ]] && exit 1
+cat "$TEST_TMP/merged-shas" 2>/dev/null
+STUB
+chmod +x "$sweep_bin/gh"
+
+git init -q -b lane-branch "$lane"
+git -C "$lane" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+
+sweep_with() {  # head|other|fail -> resulting state
+  rm -f "$TEST_TMP/gh-fails" "$TEST_TMP/merged-shas"
+  case "$1" in
+    head) git -C "$lane" rev-parse HEAD > "$TEST_TMP/merged-shas" ;;
+    other) echo 0000000000000000000000000000000000000000 > "$TEST_TMP/merged-shas" ;;
+    fail) touch "$TEST_TMP/gh-fails" ;;
+  esac
+  printf 'WAITING:input\n' > "$lane/.claude/agent-state"
+  touch -t 200001010000 "$lane/.claude/agent-state"
+  HOME="$sweep_home" PATH="$sweep_bin:$PATH" WT_ROOTS="$TEST_TMP/code" bash "$SWEEP" >/dev/null 2>&1
+  head -n1 "$lane/.claude/agent-state"
+}
+
+assert_eq "sweep: merged PR with the lane head sha resolves DONE" "$(sweep_with head)" "DONE"
+assert_eq "sweep: merged PR with another head sha resolves IDLE" "$(sweep_with other)" "IDLE"
+assert_eq "sweep: gh failure resolves IDLE" "$(sweep_with fail)" "IDLE"
+
+finish
