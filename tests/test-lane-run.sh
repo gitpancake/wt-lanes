@@ -105,4 +105,57 @@ WT_MAX_RESPAWNS=3 "$LANE_RUN" "$wt" "$argv_agent --resume abc-123 --continue" "k
 assert_contains "first spawn keeps --resume" "$(sed -n 1p "$argv_calls")" "--resume abc-123"
 assert_eq "respawn drops --resume/--continue" "$(sed -n '$p' "$argv_calls")" "resume 1/3 doc=$doc"
 
+# 7) finalize on exit with an open PR: DONE only when every check-run on the
+#    head has completed and passed. gh is stubbed; lane-done.sh is a recorder.
+fin_home="$TEST_TMP/fin-home"
+fin_bin="$TEST_TMP/fin-bin"
+fin_wt="$TEST_TMP/fin-repo"
+fin_marker="$TEST_TMP/lane-done-called"
+mkdir -p "$fin_home/.claude/scripts" "$fin_bin"
+cat > "$fin_home/.claude/scripts/lane-done.sh" <<EOF
+#!/usr/bin/env bash
+echo called > "$fin_marker"
+EOF
+chmod +x "$fin_home/.claude/scripts/lane-done.sh"
+cat > "$fin_bin/gh" <<EOF
+#!/usr/bin/env bash
+jq_filter=""
+prev=""
+for a in "\$@"; do
+  [[ "\$prev" == "--jq" ]] && jq_filter="\$a"
+  prev="\$a"
+done
+case "\$1 \$2" in
+  "pr list")
+    if [[ " \$* " == *" merged "* ]]; then echo 0; else echo 1; fi ;;
+  "repo view") echo owner/repo ;;
+  "api repos/owner/repo/commits/"*) cat "$TEST_TMP/check-runs.json" | jq -r "\$jq_filter" ;;
+esac
+EOF
+chmod +x "$fin_bin/gh"
+git init -q -b lane-branch "$fin_wt"
+git -C "$fin_wt" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+mkdir -p "$fin_wt/.claude"
+noop_agent="$TEST_TMP/noop-agent.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$noop_agent"
+chmod +x "$noop_agent"
+
+finalize_with() {
+  rm -f "$fin_marker"
+  printf '%s\n' "$1" > "$TEST_TMP/check-runs.json"
+  HOME="$fin_home" PATH="$fin_bin:$PATH" "$LANE_RUN" "$fin_wt" "$noop_agent" "kickoff" "" >/dev/null
+  if [[ -f "$fin_marker" ]]; then echo done; else echo untouched; fi
+}
+
+assert_eq "finalize: pending check blocks DONE" \
+  "$(finalize_with '{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"in_progress","conclusion":null}]}')" "untouched"
+assert_eq "finalize: queued check blocks DONE" \
+  "$(finalize_with '{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"queued","conclusion":null}]}')" "untouched"
+assert_eq "finalize: all completed green marks DONE" \
+  "$(finalize_with '{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"skipped"}]}')" "done"
+assert_eq "finalize: failed check blocks DONE" \
+  "$(finalize_with '{"check_runs":[{"status":"completed","conclusion":"failure"}]}')" "untouched"
+assert_eq "finalize: no check-runs leaves state alone" \
+  "$(finalize_with '{"check_runs":[]}')" "untouched"
+
 finish
