@@ -32,6 +32,13 @@ out=$(cd "$repo" && "$WT" my-feature)
 assert_contains "brief found -> brief-driven kickoff" "$out" "Brief at $TICKETS_DIR/area/my-feature.md"
 case "$out" in *" /ship "*|*" /ship."*|*" /scope "*) slash_token=bare ;; *) slash_token=quoted ;; esac
 assert_eq "kickoff quotes /ship and /scope (a bare token is a Claude Code skill mention and pre-arms the Skill tool)" "$slash_token" "quoted"
+before_simplify="${out%%/simplify*}"
+case "$out" in *"/simplify"*"/ship-pr"*"run /code-review"*) simplify_order=simplify-ship-review ;; *) simplify_order=missing-or-late ;; esac
+case "$before_simplify" in *"/ship-pr"*|*"/code-review"*) simplify_order=missing-or-late ;; esac
+assert_eq "kickoff runs /simplify before /ship-pr and /code-review" "$simplify_order" "simplify-ship-review"
+for simplify_check in "complete body of work" "missed opportunities for simplicity" "makes sense to be shared" "now dead" "leftovers from previous attempts" "shortcuts you took"; do
+  assert_contains "kickoff simplify pass covers: $simplify_check" "$out" "$simplify_check"
+done
 
 out=$(cd "$repo" && "$WT" --branch feature/existing-pr my-feature)
 assert_contains "--branch overrides derived branch" "$out" "branch:   feature/existing-pr"
