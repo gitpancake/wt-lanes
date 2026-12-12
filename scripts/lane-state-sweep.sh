@@ -22,6 +22,8 @@
 
 set -u
 
+source "$HOME/.claude/lane-windows.sh"
+
 days=7
 dry_run=0
 check_pr=1
@@ -53,7 +55,7 @@ for root in $(printf '%s' "${WT_ROOTS:-$HOME/Documents/code}" | tr ':' ' '); do
     state=$(head -n1 "$state_file" 2>/dev/null || true)
     case "$state" in DONE*|"") continue ;; esac
 
-    mtime=$(stat -f %m "$state_file" 2>/dev/null || echo 0)
+    mtime=$(lane_mtime "$state_file")
     (( mtime > cutoff )) && continue
 
     pid=$(head -n1 "$lane/.claude/agent-pid" 2>/dev/null || true)

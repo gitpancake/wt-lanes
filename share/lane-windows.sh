@@ -19,6 +19,17 @@ elif [ -f "$HOME/.claude/state-codes.sh" ]; then
 fi
 : "${WT_CODES_RED:=}" "${WT_CODES_YELLOW:=}" "${WT_CODES_DIM:=}"
 
+# lane_mtime <file> -> epoch seconds, 0 when unreadable. BSD stat -f %m first;
+# on GNU stat -f means filesystem mode and prints text, so a non-numeric
+# answer falls through to stat -c %Y.
+lane_mtime() {
+  local mtime
+  mtime=$(stat -f %m "$1" 2>/dev/null)
+  [[ "$mtime" =~ ^[0-9]+$ ]] || mtime=$(stat -c %Y "$1" 2>/dev/null)
+  [[ "$mtime" =~ ^[0-9]+$ ]] || mtime=0
+  printf '%s\n' "$mtime"
+}
+
 # lane_class <raw-state> -> blocked|ext|review|done|busy|idle
 #
 # blocked = act now (red). ext = waiting on something outside (yellow).
