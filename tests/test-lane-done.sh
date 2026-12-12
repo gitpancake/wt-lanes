@@ -30,6 +30,11 @@ out=$(run_done); rc=$?
 assert_rc "green head accepted" "$rc" 0
 assert_eq "green head writes DONE" "$(cat "$wt/.claude/agent-state")" "DONE"
 
+rm -f "$wt/.claude/agent-state"
+stub_gh 1 "no checks reported on the 'x' branch"
+out=$(run_done); rc=$?
+assert_rc "repo without CI accepted" "$rc" 0
+
 rm -f "$wt/.claude/agent-state" "$TEST_TMP/bin/gh"
 out=$(cd "$wt" && env -u TMUX PATH="/usr/bin:/bin" CLAUDE_PROJECT_DIR="$wt" "$LANE_DONE" 2>&1); rc=$?
 assert_rc "no gh skips the gate" "$rc" 0

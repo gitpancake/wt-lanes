@@ -2,7 +2,8 @@
 # Mark the lane finished: agent-state → DONE, lane's tmux window flashes then
 # stays green. The lane agent runs this as its FINAL tool call, once the PR is
 # open, every /code-review finding is addressed + pushed, and CI is green on the
-# head sha. Safe outside tmux — the state write still happens.
+# head sha; it refuses (exit 1, no state write) while `gh pr checks` is red or
+# pending. Safe outside tmux — the state write still happens.
 #
 # Window resolution: $TMUX_PANE (authoritative — the lane agent's own pane),
 # falling back to the .claude/tmux-window label wt stamped at spawn.
@@ -15,7 +16,9 @@ dir="${CLAUDE_PROJECT_DIR:-$PWD}"
 # Refuse a red or pending head. Without gh the gate cannot run, so it is
 # skipped rather than blocking an offline lane.
 if command -v gh >/dev/null 2>&1; then
-  if ! checks=$(cd "$dir" && gh pr checks 2>&1); then
+  checks=$(cd "$dir" && gh pr checks 2>&1)
+  checks_rc=$?
+  if [[ $checks_rc -ne 0 && "$checks" != *"no checks reported"* ]]; then
     printf 'lane-done: refusing — the PR head has a failed or pending check (or no PR):\n%s\n' "$checks" >&2
     exit 1
   fi
