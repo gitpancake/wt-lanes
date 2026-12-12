@@ -338,8 +338,8 @@ fi
 layout="${WT_LAYOUT:-window}"
 
 # Lanes spawned by this invocation, counted by the WT_MAX_LANES guard in
-# spawn_lane — pgrep can't see lanes whose tmux window exists but whose
-# claude process hasn't booted yet (DAG mode spawns several back-to-back).
+# spawn_lane — the live-claude count can't see lanes whose tmux window
+# exists but whose claude process hasn't booted yet (DAG mode spawns several back-to-back).
 spawned_this_run=0
 
 # ---- dependency provisioning ----------------------------------------------
@@ -417,6 +417,19 @@ live_claude_pid() {
   return 1
 }
 
+count_live_lanes() {
+  local roots root lane count=0
+  IFS=':' read -r -a roots <<< "${WT_ROOTS:-$HOME/Documents/code}"
+  for root in "${roots[@]}"; do
+    [[ -n "$root" ]] || continue
+    for lane in "$root"/*/.claude/worktrees/*/; do
+      [[ -d "$lane" ]] || continue
+      live_claude_pid "$lane" >/dev/null && count=$((count + 1))
+    done
+  done
+  echo "$count"
+}
+
 # ---- lane spawn helper -----------------------------------------------------
 # Args: <slug> <branch> <wt_path> <initial-prompt-or-empty> [tmux-label]
 spawn_lane() {
@@ -463,6 +476,21 @@ spawn_lane() {
     return 1
   fi
 
+  # Concurrency backstop, not a throttle: blocks runaway lane accumulation
+  # (2026-07-14: concurrent lane typechecks — a big monorepo's `tsc --noEmit`
+  # peaks ~5.4GB each — swap-thrashed the 16GB cockpit; memory pressure is
+  # handled by the lane-bin typecheck lock, this cap only stops pile-ups).
+  # WT_MAX_LANES=0 disables.
+  local max_lanes="${WT_MAX_LANES:-10}"
+  if (( max_lanes > 0 )); then
+    local active_lanes
+    active_lanes=$(count_live_lanes)
+    if (( active_lanes + spawned_this_run >= max_lanes )); then
+      echo "wt: lane cap hit — $active_lanes running + $spawned_this_run spawned this run >= WT_MAX_LANES=$max_lanes. Wait for a lane to finish, or override: WT_MAX_LANES=$((active_lanes + spawned_this_run + 1)) wt ..." >&2
+      return 1
+    fi
+  fi
+
   if [[ "${WT_DRY_RUN:-}" == "1" ]]; then
     echo "wt[dry-run]: would spawn lane"
     echo "  slug:     $s_slug"
@@ -473,21 +501,6 @@ spawn_lane() {
     return 0
   fi
 
-  # Concurrency backstop, not a throttle: blocks runaway lane accumulation
-  # (2026-07-14: concurrent lane typechecks — a big monorepo's `tsc --noEmit`
-  # peaks ~5.4GB each — swap-thrashed the 16GB cockpit; memory pressure is
-  # handled by the lane-bin typecheck lock, this cap only stops pile-ups).
-  # Running lanes are counted by their claude-lane fingerprint
-  # (--mcp-config mcp.lane.json). WT_MAX_LANES=0 disables.
-  local max_lanes="${WT_MAX_LANES:-10}"
-  if (( max_lanes > 0 )); then
-    local active_lanes
-    active_lanes=$(pgrep -f 'mcp\.lane\.json' 2>/dev/null | wc -l | tr -d ' ') || true
-    if (( active_lanes + spawned_this_run >= max_lanes )); then
-      echo "wt: lane cap hit — $active_lanes running + $spawned_this_run spawned this run >= WT_MAX_LANES=$max_lanes. Wait for a lane to finish, or override: WT_MAX_LANES=$((active_lanes + spawned_this_run + 1)) wt ..." >&2
-      return 1
-    fi
-  fi
   spawned_this_run=$((spawned_this_run + 1))
 
   # If the branch is already checked out in an existing worktree, reuse it —

@@ -4,7 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 WT="$REPO_DIR/bin/wt"
 export TICKETS_DIR="$TEST_TMP/tickets"
-export WT_DRY_RUN=1 WT_NO_FETCH=1
+export WT_DRY_RUN=1 WT_NO_FETCH=1 WT_MAX_LANES=0
 unset WT_TICKET_SYNC WT_TYPE 2>/dev/null || true
 
 repo="$TEST_TMP/repo"
@@ -79,5 +79,43 @@ assert_contains "refusal names the worktree's branch" "$out" "feature/my-feature
 out=$(cd "$repo" && "$WT" --branch feature/my-feature my-feature 2>&1); rc=$?
 assert_rc "--branch matching existing worktree's branch -> proceeds" $rc 0
 assert_contains "matching branch proceeds to spawn" "$out" "would spawn lane"
+
+cap_root="$TEST_TMP/caproot"
+cap_repo="$cap_root/caprepo"
+git init -q -b main "$cap_repo"
+git -C "$cap_repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+cap_repo=$(cd "$cap_repo" && pwd -P)
+cap_pids=""
+for n in 1 2 3; do
+  lane_wt="$cap_repo/.claude/worktrees/cap-$n"
+  git -C "$cap_repo" worktree add -q -b "feature/cap-$n" "$lane_wt"
+  mkdir -p "$lane_wt/.claude"
+  "$fake_claude" -c "echo \$\$ > '$lane_wt/.claude/agent-pid'; sleep 30; :" &
+  cap_pids="$cap_pids $!"
+done
+for _ in $(seq 50); do
+  ready=$(ls "$cap_repo"/.claude/worktrees/cap-*/.claude/agent-pid 2>/dev/null | wc -l)
+  (( ready == 3 )) && break
+  sleep 0.1
+done
+
+out=$(cd "$cap_repo" && WT_ROOTS="$cap_root" WT_MAX_LANES=3 "$WT" fourth 2>&1); rc=$?
+assert_rc "3 live lanes at WT_MAX_LANES=3 -> fourth refused" $rc 1
+assert_contains "refusal names the cap" "$out" "lane cap hit"
+
+out=$(cd "$cap_repo" && WT_ROOTS="$cap_root" WT_MAX_LANES=0 "$WT" fourth 2>&1); rc=$?
+assert_rc "WT_MAX_LANES=0 disables the cap" $rc 0
+
+out=$(cd "$cap_repo" && WT_ROOTS="$cap_root" WT_MAX_LANES=4 "$WT" fourth 2>&1); rc=$?
+assert_rc "3 live lanes under WT_MAX_LANES=4 -> allowed" $rc 0
+
+first_cap_pid=${cap_pids# }
+first_cap_pid=${first_cap_pid%% *}
+kill -9 "$first_cap_pid" 2>/dev/null
+wait "$first_cap_pid" 2>/dev/null
+out=$(cd "$cap_repo" && WT_ROOTS="$cap_root" WT_MAX_LANES=3 "$WT" fourth 2>&1); rc=$?
+assert_rc "dead lane not counted" $rc 0
+
+for pid in $cap_pids; do kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
 
 finish
