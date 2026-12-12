@@ -55,17 +55,30 @@ put_state() {
   "$HOME/.claude/scripts/lane-paint.sh" "$dir" 2>/dev/null || true
 }
 
-# Kill any previously running precheck for this project.
-if [[ -f "$pid_file" ]]; then
+# Kill the previous precheck's whole process group: the wrapper subshell and
+# everything the script started. Only a live group leader whose command is this
+# hook counts, so a stale pid file naming a reused pid kills nothing.
+kill_previous_precheck() {
+  local prev i
   prev=$(cat "$pid_file" 2>/dev/null || true)
-  if [[ -n "$prev" ]] && kill -0 "$prev" 2>/dev/null; then
-    kill "$prev" 2>/dev/null || true
-  fi
-fi
+  [[ "$prev" =~ ^[0-9]+$ ]] || return 0
+  [[ "$(ps -o pgid= -p "$prev" 2>/dev/null | tr -d ' ')" == "$prev" ]] || return 0
+  [[ "$(ps -o command= -p "$prev" 2>/dev/null)" == *precheck-stop.sh* ]] || return 0
+  kill -TERM -- "-$prev" 2>/dev/null || true
+  for i in 1 2 3 4 5 6 7 8; do
+    kill -0 -- "-$prev" 2>/dev/null || return 0
+    sleep 0.25
+  done
+  kill -KILL -- "-$prev" 2>/dev/null || true
+}
+kill_previous_precheck
 
 put_state "RUNNING:precheck"
 
 # Fully detach the worker. Stop hook returns immediately; no blocking.
+# Job control makes the worker its own process group leader, so the next Stop
+# can kill the group.
+set -m
 (
   finish() {
     # Drop the result if anything else (a new turn's ACTIVE, a WAITING tag)
@@ -84,6 +97,7 @@ put_state "RUNNING:precheck"
 ) </dev/null >/dev/null 2>&1 &
 worker_pid=$!
 disown 2>/dev/null || true
+set +m
 echo "$worker_pid" > "$pid_file"
 
 exit 0
