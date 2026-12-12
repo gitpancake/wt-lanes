@@ -88,4 +88,25 @@ kill "$live_pid" 2>/dev/null; wait "$live_pid" 2>/dev/null
 out=$(WT_ROOTS="$root" "$GC")
 assert_no_dir "dead pid -> lane reaped normally" "$lanes/old-live"
 
+mkdir -p "$TEST_TMP/ghbin"
+cat > "$TEST_TMP/ghbin/gh" <<'GH'
+#!/usr/bin/env bash
+head=""
+while (( $# )); do [[ "$1" == "--head" ]] && head=$2; shift; done
+[[ " $GH_MERGED_BRANCHES " == *" $head "* ]] && echo 42
+exit 0
+GH
+chmod +x "$TEST_TMP/ghbin/gh"
+
+mk_lane squashed feature/squashed
+git -C "$lanes/squashed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "lane work"
+mk_lane unmerged-noup feature/unmerged-noup
+git -C "$lanes/unmerged-noup" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "lane work"
+age_lane unmerged-noup
+
+out=$(PATH="$TEST_TMP/ghbin:$PATH" GH_MERGED_BRANCHES="feature/squashed" WT_ROOTS="$root" "$GC" --reap-merged)
+assert_no_dir "no upstream + merged PR -> reaped" "$lanes/squashed"
+assert_dir "no upstream + no merged PR -> kept" "$lanes/unmerged-noup"
+assert_contains "no-upstream skip logged" "$out" "SKIP unmerged-noup — no upstream and not merged"
+
 finish
