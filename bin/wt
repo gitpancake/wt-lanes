@@ -402,6 +402,21 @@ provision_deps() {
   ( cd "$wt" && bun install >/dev/null 2>&1 ) || true
 }
 
+live_claude_pid() {
+  local wt="${1%/}" f pid
+  for f in "$wt/.claude/agent-pid" "$wt/.claude/sessions/"*; do
+    [[ -f "$f" ]] || continue
+    if [[ "$f" == */agent-pid ]]; then pid=$(<"$f"); else pid=${f##*/}; fi
+    pid=${pid//[[:space:]]/}
+    [[ -n "$pid" && "$pid" != *[!0-9]* ]] || continue
+    kill -0 "$pid" 2>/dev/null || continue
+    [[ "$(ps -o comm= -p "$pid" 2>/dev/null)" == *claude* ]] || continue
+    printf '%s' "$pid"
+    return 0
+  done
+  return 1
+}
+
 # ---- lane spawn helper -----------------------------------------------------
 # Args: <slug> <branch> <wt_path> <initial-prompt-or-empty> [tmux-label]
 spawn_lane() {
@@ -428,6 +443,17 @@ spawn_lane() {
   local s_resume="${resume_template:-}"
   if [[ "${WT_ULTRACODE:-0}" == "1" && "$agent_cmd" == *claude* ]]; then
     agent_cmd="$agent_cmd --effort ultracode"
+  fi
+
+  local existing_wt
+  existing_wt=$(git -C "$repo" worktree list --porcelain \
+    | awk -v b="refs/heads/$s_branch" '
+        /^worktree /{ wt = substr($0, 10) }
+        /^branch /{ if ($2 == b && !found) { print wt; found = 1 } }')
+  local live_pid
+  if [[ -n "$existing_wt" ]] && live_pid=$(live_claude_pid "$existing_wt"); then
+    echo "wt: branch '$s_branch' has a live agent (pid $live_pid) at $existing_wt — not starting a second one. Start a parallel lane with: wt ${s_slug}-round-2" >&2
+    return 1
   fi
 
   if [[ "${WT_DRY_RUN:-}" == "1" ]]; then
@@ -460,11 +486,6 @@ spawn_lane() {
   # If the branch is already checked out in an existing worktree, reuse it —
   # git forbids a second checkout of the same branch (common when picking up
   # feedback on a PR whose lane worktree is still around).
-  local existing_wt
-  existing_wt=$(git -C "$repo" worktree list --porcelain \
-    | awk -v b="refs/heads/$s_branch" '
-        /^worktree /{ wt = substr($0, 10) }
-        /^branch /{ if ($2 == b && !found) { print wt; found = 1 } }')
   if [[ -n "$existing_wt" ]]; then
     echo "wt: branch '$s_branch' already checked out at $existing_wt — reusing it"
     s_wt="$existing_wt"

@@ -40,4 +40,26 @@ cd "$TEST_TMP"
 "$WT" --branch x --dag TEAM-1 >/dev/null 2>&1
 assert_rc "--branch + --dag rejected" $? 1
 
+git -C "$repo" worktree add -q -b feature/live-lane "$repo/.claude/worktrees/live-lane"
+live_wt="$repo/.claude/worktrees/live-lane"
+mkdir -p "$live_wt/.claude"
+echo "ACTIVE" > "$live_wt/.claude/agent-state"
+fake_claude="$TEST_TMP/claude"
+ln -s "$(command -v bash)" "$fake_claude"
+"$fake_claude" -c "echo \$\$ > '$live_wt/.claude/agent-pid'; sleep 30; :" &
+fake_pid=$!
+sleep 1
+
+out=$(cd "$repo" && "$WT" live-lane 2>&1); rc=$?
+assert_rc "live agent in worktree -> refused" $rc 1
+assert_contains "refusal names the -round-N form" "$out" "live-lane-round-2"
+assert_eq "live lane agent-state untouched" "$(cat "$live_wt/.claude/agent-state")" "ACTIVE"
+
+kill -9 "$fake_pid" 2>/dev/null
+wait "$fake_pid" 2>/dev/null
+
+out=$(cd "$repo" && "$WT" live-lane 2>&1); rc=$?
+assert_rc "no live agent -> reuse allowed" $rc 0
+assert_contains "reuse proceeds to spawn" "$out" "would spawn lane"
+
 finish
