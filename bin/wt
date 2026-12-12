@@ -800,8 +800,8 @@ if [[ "$slice_count" -le 1 ]]; then
 fi
 
 # Determine which slices are already merged. Heuristic:
-#   - branch <type>/<slug>-<id> exists AND is reachable from feature branch HEAD,
-#     OR
+#   - branch <type>/<slug>-<id> exists, has commits, AND is reachable from
+#     feature branch HEAD, OR
 #   - branch doesn't exist but a marker file says merged (future-proofing).
 # Feature branch == <type>/<slug> (matches single-lane convention; for DAG plans
 # this is the integration branch the slice lanes merge into).
@@ -820,10 +820,16 @@ if [[ "$feature_ref" != "HEAD" && -z "$base_override" ]]; then
   lane_base_ref="$feature_ref"
 fi
 
+has_no_commits_yet() {
+  local entries
+  entries=$(git -C "$repo" reflog show "$1" 2>/dev/null)
+  [[ $(printf '%s\n' "$entries" | wc -l) -eq 1 && "$entries" == *"branch: Created from"* ]]
+}
+
 is_merged() {
   local s_branch=$1
   git -C "$repo" rev-parse --verify "$s_branch" >/dev/null 2>&1 || return 1
-  [[ $(git -C "$repo" reflog show "$s_branch" 2>/dev/null | wc -l) -eq 1 ]] && return 1
+  has_no_commits_yet "$s_branch" && return 1
   git -C "$repo" merge-base --is-ancestor "$s_branch" "$feature_ref" 2>/dev/null
 }
 
