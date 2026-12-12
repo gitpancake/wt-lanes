@@ -31,6 +31,14 @@ assert_eq "id-shaped filename -> brief path" "$out" "$idbrief"
 out=$("$WT" --print-brief pr-1284)
 assert_eq "id-shaped arg is case-insensitive" "$out" "$idbrief"
 
+digitslug="$TICKETS_DIR/auth/oauth-2-migration.md"
+printf -- '---\ntitle: OAuth 2 migration\n---\nbody\n' > "$digitslug"
+out=$("$WT" --print-brief oauth-2-migration)
+assert_eq "slug shaped like id+suffix -> brief by whole name" "$out" "$digitslug"
+
+out=$("$WT" --print-brief TEAM-123-round-2)
+assert_eq "id with suffix still resolves to the id's brief" "$out" "$linked"
+
 mkdir -p "$TICKETS_DIR/billing/billing-epic"
 printf '# epic\n' > "$TICKETS_DIR/billing/billing-epic/_epic.md"
 out=$("$WT" --print-brief billing-epic)
@@ -42,6 +50,14 @@ printf '# moved brief\n' > "$target"
 printf 'moved -> %s\n' "$target" > "$TICKETS_DIR/auth/old-name.md"
 out=$("$WT" --print-brief old-name)
 assert_eq "tombstone followed to target" "$out" "$target"
+
+mkdir -p "$TICKETS_DIR/auth/oauth-2-epic"
+printf '# epic\n' > "$TICKETS_DIR/auth/oauth-2-epic/_epic.md"
+out=$("$WT" --print-brief oauth-2-epic)
+assert_eq "id-shaped epic folder -> _epic.md" "$out" "$TICKETS_DIR/auth/oauth-2-epic/_epic.md"
+
+"$WT" --print-brief oauth-9-nothing >/dev/null 2>&1
+assert_rc "id-shaped miss -> rc 1" $? 1
 
 "$WT" --print-brief nothing-matches-this >/dev/null 2>&1
 assert_rc "miss -> rc 1" $? 1

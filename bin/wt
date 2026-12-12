@@ -215,6 +215,7 @@ derive_descriptor_from_ticket() {
 # or the pseudo-ticket /address-feedback writes (PR-<N>).
 #   TEAM-123                → resolve by `linear:` frontmatter; slug = the brief's own slug
 #   TEAM-123-round-2        → slug = team-123-round-2 (2nd lane on the same brief)
+#   oauth-2-migration      → id miss, whole arg names a brief → that brief; slug = arg as-is
 #   PR-1284                → slug = pr-1284; the plan at ~/.claude/plans/PR-1284.md drives it
 #   PR-1284-round-2        → slug = pr-1284-round-2 (2nd lane on the same plan)
 #   auth-refactor          → resolve by slug, then epic folder name; slug = arg as-is
@@ -224,12 +225,19 @@ ticket_file=""
 plan_slug=""
 is_epic=0
 
+raw_lower=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+
 if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
   ticket=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:lower:]' '[:upper:]')
   ticket_lower=$(printf '%s' "$ticket" | tr '[:upper:]' '[:lower:]')
   tail="${BASH_REMATCH[2]:-}"
   resolve_brief "$ticket" || true
-  if [[ -n "$tail" ]]; then
+  if [[ -z "$ticket_file" && -n "$tail" ]] && resolve_brief "$raw_lower"; then
+    ticket=""
+    slug="$raw_lower"
+    plan_slug="$slug"
+    [[ "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
+  elif [[ -n "$tail" ]]; then
     # Explicit descriptor suffix → a second lane on the same brief.
     slug="${ticket_lower}${tail}"
     plan_slug="${ticket}${tail}"
@@ -251,7 +259,7 @@ if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
     fi
   fi
 else
-  slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+  slug="$raw_lower"
   plan_slug="$slug"
   resolve_brief "$slug" || true
   [[ -n "$ticket_file" && "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
