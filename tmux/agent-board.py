@@ -438,7 +438,8 @@ def lane_row_from_state_file(state_file, lane_dir):
 
     pid_file = os.path.join(lane_dir, ".claude", "agent-pid")
     is_stale = False
-    if raw.startswith(("ACTIVE", "WAITING", "RUNNING")):
+    is_tagged_pause = m is not None
+    if raw.startswith(("ACTIVE", "WAITING", "RUNNING")) and not is_tagged_pause:
         if os.path.exists(pid_file):
             pid_txt = read_first_line(pid_file).strip()
             if pid_txt.isdigit() and not alive(int(pid_txt)):
