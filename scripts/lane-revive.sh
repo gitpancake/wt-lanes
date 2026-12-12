@@ -71,7 +71,7 @@ revive_one() {
   fi
 
   agent_cmd="${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}"
-  if [[ "${WT_ULTRACODE:-1}" != "0" && "$agent_cmd" == *claude* ]]; then
+  if [[ "${WT_ULTRACODE:-0}" == "1" && "$agent_cmd" == *claude* ]]; then
     agent_cmd="$agent_cmd --effort ultracode"
   fi
 
@@ -82,7 +82,7 @@ revive_one() {
   prompt=${prompt//\{MAX\}/${WT_MAX_RESPAWNS:-3}}
 
   if [[ "${WT_DRY_RUN:-}" == "1" ]]; then
-    printf 'would revive %-12s window=%-12s doc=%s\n' "$(basename "$dir")" "$label" "$doc"
+    printf 'would revive %-12s window=%-12s doc=%s agent=%s\n' "$(basename "$dir")" "$label" "$doc" "$agent_cmd"
     return 0
   fi
 
