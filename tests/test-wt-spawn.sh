@@ -4,7 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 WT="$REPO_DIR/bin/wt"
 export TICKETS_DIR="$TEST_TMP/tickets"
-export WT_DRY_RUN=1 WT_NO_FETCH=1
+export WT_DRY_RUN=1 WT_NO_FETCH=1 WT_MAX_LANES=0
 unset WT_TICKET_SYNC WT_TYPE 2>/dev/null || true
 
 repo="$TEST_TMP/repo"
@@ -93,7 +93,11 @@ for n in 1 2 3; do
   "$fake_claude" -c "echo \$\$ > '$lane_wt/.claude/agent-pid'; sleep 30; :" &
   cap_pids="$cap_pids $!"
 done
-sleep 1
+for _ in $(seq 50); do
+  ready=$(ls "$cap_repo"/.claude/worktrees/cap-*/.claude/agent-pid 2>/dev/null | wc -l)
+  (( ready == 3 )) && break
+  sleep 0.1
+done
 
 out=$(cd "$cap_repo" && WT_ROOTS="$cap_root" WT_MAX_LANES=3 "$WT" fourth 2>&1); rc=$?
 assert_rc "3 live lanes at WT_MAX_LANES=3 -> fourth refused" $rc 1

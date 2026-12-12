@@ -418,8 +418,10 @@ live_claude_pid() {
 }
 
 count_live_lanes() {
-  local root lane count=0
-  for root in $(printf '%s' "${WT_ROOTS:-$HOME/Documents/code}" | tr ':' ' '); do
+  local roots root lane count=0
+  IFS=':' read -r -a roots <<< "${WT_ROOTS:-$HOME/Documents/code}"
+  for root in "${roots[@]}"; do
+    [[ -n "$root" ]] || continue
     for lane in "$root"/*/.claude/worktrees/*/; do
       [[ -d "$lane" ]] || continue
       live_claude_pid "$lane" >/dev/null && count=$((count + 1))
@@ -478,7 +480,6 @@ spawn_lane() {
   # (2026-07-14: concurrent lane typechecks — a big monorepo's `tsc --noEmit`
   # peaks ~5.4GB each — swap-thrashed the 16GB cockpit; memory pressure is
   # handled by the lane-bin typecheck lock, this cap only stops pile-ups).
-  # Running lanes are worktrees under WT_ROOTS holding a live claude.
   # WT_MAX_LANES=0 disables.
   local max_lanes="${WT_MAX_LANES:-10}"
   if (( max_lanes > 0 )); then
