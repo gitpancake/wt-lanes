@@ -9,6 +9,11 @@
 
 set -u
 
+if [[ -z "${CLAUDE_PROJECT_DIR:-}" ]]; then
+  CLAUDE_PROJECT_DIR=$(git rev-parse --show-toplevel 2>/dev/null) || CLAUDE_PROJECT_DIR="$PWD"
+fi
+export CLAUDE_PROJECT_DIR
+
 source "$HOME/.claude/hooks/_state-write.sh"
 
 # Vocab single source: share/state-codes.sh, installed by install.sh.
@@ -57,4 +62,4 @@ fi
 write_state "WAITING:${code}:${detail}"
 # A deliberately paused lane must never respawn off an earlier handoff in
 # this session — the tag, not the stale doc, is the exit reason.
-rm -f "${CLAUDE_PROJECT_DIR:-$PWD}/.claude/handoff-doc"
+rm -f "$CLAUDE_PROJECT_DIR/.claude/handoff-doc"

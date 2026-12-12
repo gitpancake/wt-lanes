@@ -11,7 +11,11 @@
 
 set -u
 
-dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+if [[ -z "${CLAUDE_PROJECT_DIR:-}" ]]; then
+  CLAUDE_PROJECT_DIR=$(git rev-parse --show-toplevel 2>/dev/null) || CLAUDE_PROJECT_DIR="$PWD"
+fi
+export CLAUDE_PROJECT_DIR
+dir="$CLAUDE_PROJECT_DIR"
 
 # Refuse a red or pending head. Without gh the gate cannot run, so it is
 # skipped rather than blocking an offline lane.
