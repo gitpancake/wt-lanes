@@ -229,7 +229,12 @@ if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
   ticket_lower=$(printf '%s' "$ticket" | tr '[:upper:]' '[:lower:]')
   tail="${BASH_REMATCH[2]:-}"
   resolve_brief "$ticket" || true
-  if [[ -n "$tail" ]]; then
+  if [[ -z "$ticket_file" && -n "$tail" ]] && resolve_brief "$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"; then
+    ticket=""
+    slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+    plan_slug="$slug"
+    [[ "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
+  elif [[ -n "$tail" ]]; then
     # Explicit descriptor suffix → a second lane on the same brief.
     slug="${ticket_lower}${tail}"
     plan_slug="${ticket}${tail}"

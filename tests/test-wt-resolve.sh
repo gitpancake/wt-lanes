@@ -31,6 +31,14 @@ assert_eq "id-shaped filename -> brief path" "$out" "$idbrief"
 out=$("$WT" --print-brief pr-1284)
 assert_eq "id-shaped arg is case-insensitive" "$out" "$idbrief"
 
+digitslug="$TICKETS_DIR/auth/oauth-2-migration.md"
+printf -- '---\ntitle: OAuth 2 migration\n---\nbody\n' > "$digitslug"
+out=$("$WT" --print-brief oauth-2-migration)
+assert_eq "slug shaped like id+suffix -> brief by whole name" "$out" "$digitslug"
+
+out=$("$WT" --print-brief TEAM-123-round-2)
+assert_eq "id with suffix still resolves to the id's brief" "$out" "$linked"
+
 mkdir -p "$TICKETS_DIR/billing/billing-epic"
 printf '# epic\n' > "$TICKETS_DIR/billing/billing-epic/_epic.md"
 out=$("$WT" --print-brief billing-epic)
