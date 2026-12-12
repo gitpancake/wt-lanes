@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Notification hook: agent paused, needs human input.
-# Sibling: tmux-bell.sh (visual bell). Both fire on Notification.
 #
 # If the lane already tagged its pause reason via lane-pause.sh, leave it.
 # Otherwise default to WAITING:input — vocab in ~/.claude/agent-state-vocab.md.
