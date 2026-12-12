@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# wt --dag: touches-conflict serialisation, including a slice with empty touches (bash 3.2).
 source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
 WT="$REPO_DIR/bin/wt"
+bash_major=$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')
+[[ "$bash_major" -ge 4 ]] && echo "  note /bin/bash is $bash_major.x: the empty-touches case cannot fail here, run on bash 3.2 to cover it"
 export HOME="$TEST_TMP/home"
 export TICKETS_DIR="$TEST_TMP/tickets"
 export WT_DRY_RUN=1 WT_SKIP_GC=1 WT_NO_FETCH=1 WT_MAX_LANES=0
