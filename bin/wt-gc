@@ -169,8 +169,10 @@ for root in "${ROOTS[@]}"; do
       # tmux-window, parent-cwd, ctx-cache, settings.local.json, precheck
       # logs), and git collapses the whole dir to '?? .claude/' anyway —
       # plus .env.local.port. Modified TRACKED files still count as dirty.
+      linked_deps=""
+      [[ -L "$wt/node_modules" ]] && linked_deps='|node_modules$'
       dirty=$(git -C "$wt" status --porcelain 2>/dev/null \
-        | grep -Ev '^\?\? (\.claude/|\.env\.local\.port$)' || true)
+        | grep -Ev "^\?\? (\.claude/|\.env\.local\.port\$${linked_deps})" || true)
       if [[ -n "$dirty" ]]; then
         if (( age >= NOTIFY_SECS )); then
           notify "NOTIFY $lane — dirty + age ${age_h}h ≥ ${NOTIFY_DIRTY_HOURS}h (branch=${branch:-?}, pr_merged=${pr_merged}) — review manually"

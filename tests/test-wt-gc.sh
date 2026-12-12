@@ -46,6 +46,11 @@ mk_lane ancient-dirty feature/ancient-dirty
 echo "real user work" > "$lanes/ancient-dirty/wip.txt"
 age_lane ancient-dirty
 
+mk_lane old-linked feature/old-linked
+mkdir -p "$TEST_TMP/shared-node-modules"
+ln -s "$TEST_TMP/shared-node-modules" "$lanes/old-linked/node_modules"
+age_lane old-linked
+
 mk_lane old-unpushed feature/old-unpushed
 git -C "$lanes/old-unpushed" push -q -u origin feature/old-unpushed
 git -C "$lanes/old-unpushed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m wip
@@ -70,6 +75,7 @@ assert_dir "dry-run removes nothing" "$lanes/old-clean"
 
 out=$(WT_ROOTS="$root" "$GC")
 assert_no_dir "old + clean + merged -> reaped" "$lanes/old-clean"
+assert_no_dir "lane with linked node_modules -> reaped" "$lanes/old-linked"
 assert_dir  "young lane untouched" "$lanes/young"
 assert_dir  "dirty lane kept" "$lanes/old-dirty"
 assert_dir  "ancient dirty lane kept" "$lanes/ancient-dirty"
