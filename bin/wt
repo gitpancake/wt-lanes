@@ -46,7 +46,7 @@
 #                     2026-09-10 — xhigh thinking is retained across the lane's
 #                     single mega-turn, ~35% of ctx growth, and it licenses fan-out)
 #   WT_PI_MODEL=openai-codex/gpt-5.5  Pi model override
-#   WT_DRY_RUN=1      DAG mode only — print what would spawn, don't actually
+#   WT_DRY_RUN=1      print what would spawn, don't actually spawn; skips the wt-gc reap
 #   WT_DAG=1          equivalent to --dag flag
 #
 # Effect (per lane):
@@ -462,7 +462,9 @@ spawn_lane() {
 
   # Opportunistic reap from a TCC-granted shell: the launchd wt-gc job cannot
   # read ~/Documents (Operation not permitted) and silently considers 0 lanes.
-  if [[ -z "${WT_SKIP_GC:-}" ]] && command -v wt-gc >/dev/null 2>&1; then
+  local is_gc_enabled=1
+  [[ -n "${WT_SKIP_GC:-}" || "${WT_DRY_RUN:-}" == "1" ]] && is_gc_enabled=0
+  if (( is_gc_enabled )) && command -v wt-gc >/dev/null 2>&1; then
     wt-gc --quiet --hours 24 >/dev/null 2>&1 || true
   fi
 

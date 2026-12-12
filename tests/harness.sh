@@ -6,6 +6,8 @@
 
 set -u
 
+export WT_SKIP_GC=1
+
 REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wt-lanes-test.XXXXXX")
 trap 'rm -rf "$TEST_TMP"' EXIT

@@ -141,4 +141,11 @@ provision_deps "$deps_repo" "$deps_repo/lane" >/dev/null
 assert_eq "node_modules is linked" "$([[ -L "$deps_repo/lane/node_modules" ]] && echo link)" "link"
 assert_eq "linked node_modules is not listed by git status" "$(git -C "$deps_repo/lane" status --porcelain | grep node_modules || true)" ""
 
+gc_stub_dir="$TEST_TMP/gc-stub"
+mkdir -p "$gc_stub_dir"
+printf '#!/usr/bin/env bash\ntouch "%s/gc-called"\n' "$TEST_TMP" > "$gc_stub_dir/wt-gc"
+chmod +x "$gc_stub_dir/wt-gc"
+(cd "$repo" && env -u WT_SKIP_GC PATH="$gc_stub_dir:$PATH" "$WT" gc-probe >/dev/null)
+assert_eq "dry run does not call wt-gc" "$([[ -e "$TEST_TMP/gc-called" ]] && echo called || echo untouched)" "untouched"
+
 finish
