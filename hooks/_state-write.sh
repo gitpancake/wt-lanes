@@ -69,9 +69,9 @@ write_state() {
   # full write path costs a pid walk (up to 5 `ps` forks) per tool call —
   # thousands of forks per lane session on Bash-heavy work. Skip it; the next
   # state CHANGE, or 30s of same-state heartbeat, still writes through.
-  if [[ "$dir" == */.claude/worktrees/* && "$(head -n1 "$dir/.claude/agent-state" 2>/dev/null)" == "$state" ]]; then
+  if declare -F lane_mtime >/dev/null && [[ "$dir" == */.claude/worktrees/* && "$(head -n1 "$dir/.claude/agent-state" 2>/dev/null)" == "$state" ]]; then
     local state_mtime
-    state_mtime=$(stat -f %m "$dir/.claude/agent-state" 2>/dev/null || echo 0)
+    state_mtime=$(lane_mtime "$dir/.claude/agent-state")
     (( $(date +%s) - state_mtime < 30 )) && return 0
   fi
 

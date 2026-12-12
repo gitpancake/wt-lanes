@@ -7,7 +7,9 @@ SWEEP="$REPO_DIR/scripts/lane-state-sweep.sh"
 sweep_home="$TEST_TMP/home"
 sweep_bin="$TEST_TMP/bin"
 lane="$TEST_TMP/code/proj/.claude/worktrees/lane"
-mkdir -p "$sweep_home" "$sweep_bin" "$lane/.claude"
+mkdir -p "$sweep_home/.claude" "$sweep_bin" "$lane/.claude"
+cp "$REPO_DIR/share/lane-windows.sh" "$sweep_home/.claude/lane-windows.sh"
+cp "$REPO_DIR/share/state-codes.sh" "$sweep_home/.claude/state-codes.sh"
 
 cat > "$sweep_bin/gh" <<STUB
 #!/usr/bin/env bash
@@ -35,5 +37,23 @@ sweep_with() {  # head|other|fail -> resulting state
 assert_eq "sweep: merged PR with the lane head sha resolves DONE" "$(sweep_with head)" "DONE"
 assert_eq "sweep: merged PR with another head sha resolves IDLE" "$(sweep_with other)" "IDLE"
 assert_eq "sweep: gh failure resolves IDLE" "$(sweep_with fail)" "IDLE"
+
+cat > "$sweep_bin/stat" <<'GNU'
+#!/usr/bin/env bash
+case "$1" in
+  -f) printf '  File: "%s"\n    ID: 0 Namelen: 255 Type: ext2/ext3\n' "$3" ;;
+  -c) /usr/bin/stat -f %m "$3" 2>/dev/null || /usr/bin/stat -c %Y "$3" ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac
+GNU
+chmod +x "$sweep_bin/stat"
+
+printf 'WAITING:input\n' > "$lane/.claude/agent-state"
+HOME="$sweep_home" PATH="$sweep_bin:$PATH" WT_ROOTS="$TEST_TMP/code" bash "$SWEEP" --no-pr >/dev/null 2>&1
+assert_eq "sweep: GNU stat leaves a freshly paused lane alone" "$(head -n1 "$lane/.claude/agent-state")" "WAITING:input"
+
+touch -t 200001010000 "$lane/.claude/agent-state"
+HOME="$sweep_home" PATH="$sweep_bin:$PATH" WT_ROOTS="$TEST_TMP/code" bash "$SWEEP" --no-pr >/dev/null 2>&1
+assert_eq "sweep: GNU stat still sweeps a week-old lane" "$(head -n1 "$lane/.claude/agent-state")" "IDLE"
 
 finish
