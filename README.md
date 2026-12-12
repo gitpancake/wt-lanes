@@ -43,6 +43,7 @@ The pieces:
 | `lane-menu` | Jump menu (`prefix + a`). Every live lane, sorted blockers-first, with the reason it stopped; pick one to jump straight to it. `prefix + b` goes to the next blocked lane. |
 | `lane-pause` | Manual state writer. Call from inside a lane to record why you've paused (`review`, `ambiguity`, `creds`, etc.). |
 | Hooks | `agent-state-active`, `agent-state-idle`, `agent-state-waiting`, `precheck-stop` — Claude Code hooks that keep the state file in sync with what the agent is actually doing. |
+| Lane session hooks | `lane-ctx-nudge` tells a lane to wrap up and hand off as its context grows. `lane-reaper` kills build processes a dead lane left running. Both do nothing outside a lane. |
 
 ## Install
 
@@ -61,7 +62,7 @@ Uninstall: `~/.wt-lanes/uninstall.sh`.
 ### Dependencies
 
 Required: `bash`, `git`, `tmux`, and an agent CLI — [Claude Code](https://claude.com/claude-code) by default.
-Optional: `jq`, `terminal-notifier` (macOS) / `notify-send` (linux).
+Optional: `jq`, `gh`, `terminal-notifier` (macOS) / `notify-send` (linux).
 
 ## Quickstart
 
@@ -130,6 +131,15 @@ Red = needs attention, yellow = external dep, green = active or done.
 | `WT_TICKET_SYNC` | (unset) | Optional executable invoked with the slug on lane spawn. Pair with [tix](https://github.com/gitpancake/tix). |
 | `TICKETS_DIR` | `~/.claude/tickets` | Where `wt <slug>` resolves slugs to brief files. Optional — `wt --branch` works without tickets. |
 
+The context nudge reads its thresholds from `~/.claude/lane.config`, a shell file. Without it the defaults apply:
+
+```bash
+LANE_CTX_PRE_PR_TIERS="260000 320000 380000"   # before a PR: nudge, overdue, stop now
+LANE_CTX_POST_PR_TIERS="340000 375000"         # PR open: finish in place, hand off
+LANE_CTX_REFIRE_PAST_LAST=60000                # repeat interval past the last pre-PR tier
+LANE_CTX_POST_PR_REFIRE=15000                  # repeat interval past the last post-PR tier
+```
+
 ## Integrations
 
 - **[`tix`](https://github.com/gitpancake/tix)** — ticket TUI. `wt <slug>` resolves
@@ -154,7 +164,9 @@ wt-lanes/
 │   ├── agent-state-active.sh
 │   ├── agent-state-idle.sh
 │   ├── agent-state-waiting.sh
-│   └── precheck-stop.sh
+│   ├── precheck-stop.sh
+│   ├── lane-ctx-nudge.sh context-size nudge (PostToolUse, lane-only)
+│   └── lane-reaper.sh    kills a dead lane's build processes (SessionEnd, lane-only)
 ├── share/
 │   ├── agent-state-vocab.md   reason-code vocab (human docs)
 │   ├── state-codes.sh         reason-code vocab (machine source of truth)

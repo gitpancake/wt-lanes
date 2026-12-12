@@ -21,6 +21,11 @@ Three roles in the system:
    `_state-write.sh` routes by cwd: lanes get the in-worktree files; cockpit
    sessions write only `~/.claude/wt-sessions/<pid>` so ordinary repos never
    accumulate `.claude/` state churn.
+   Two more hooks ride the same install but never write state:
+   `hooks/lane-ctx-nudge.sh` (PostToolUse) tells a lane to finish or hand
+   off as its context passes the tiers in `~/.claude/lane.config`, and
+   `hooks/lane-reaper.sh` (SessionEnd) kills build processes a dead lane
+   left running. Both exit at once outside a lane worktree.
 3. **Consumer** — `tmux/agent-board.py` (via the `agent-board.sh` launcher)
    and `scripts/lane-watch.sh` read the state file and render. One sanctioned
    write: the board's stale-reap resets ACTIVE/WAITING/RUNNING to IDLE when
@@ -108,7 +113,7 @@ states, pruned on write).
 
 ## Editing rules
 
-- Run `tests/run.sh` after touching `bin/` or `scripts/` — plain bash + git,
+- Run `tests/run.sh` after touching `bin/`, `scripts/` or `hooks/` — plain bash + git,
   no test deps.
 - `bin/wt` is the spawn contract. Adding flags is fine; changing existing
   flag semantics is breaking.
