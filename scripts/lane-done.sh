@@ -11,6 +11,16 @@
 set -u
 
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+
+# Refuse a red or pending head. Without gh the gate cannot run, so it is
+# skipped rather than blocking an offline lane.
+if command -v gh >/dev/null 2>&1; then
+  if ! checks=$(cd "$dir" && gh pr checks 2>&1); then
+    printf 'lane-done: refusing — the PR head has a failed or pending check (or no PR):\n%s\n' "$checks" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$dir/.claude"
 # Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.
 tmp="$dir/.claude/agent-state.tmp.$$"
