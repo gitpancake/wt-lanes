@@ -39,9 +39,12 @@ load_fragments() {
 resolve_doc() {
   local dir=$1 explicit=${2:-} state saved
   if [[ -n "$explicit" ]]; then printf '%s' "$explicit"; return 0; fi
-  saved=$(head -n1 "$dir/.claude/respawn-cap-doc" 2>/dev/null)
-  if [[ -n "$saved" ]]; then printf '%s' "$saved"; return 0; fi
   state=$(lane_state "$dir")
+  case "$state" in
+    *"respawn cap"*)
+      saved=$(head -n1 "$dir/.claude/respawn-cap-doc" 2>/dev/null)
+      if [[ -f "$saved" ]]; then printf '%s' "$saved"; return 0; fi ;;
+  esac
   case "$state" in
     *"/resume manually: "*) printf '%s' "${state##*/resume manually: }" ;;
     *) return 1 ;;

@@ -38,4 +38,12 @@ rm -f "$lane/.claude/respawn-cap-doc"
 printf 'WAITING:input:handoff respawn cap (3) hit — /resume manually: %s\n' "$short_doc" > "$lane/.claude/agent-state"
 assert_contains "state line still works without a sidecar" "$(revive)" "doc=$short_doc"
 
+printf 'WAITING:input:a different question\n' > "$lane/.claude/agent-state"
+printf '%s\n' "$long_doc" > "$lane/.claude/respawn-cap-doc"
+assert_contains "stale sidecar is ignored once the lane is paused for something else" "$(revive)" "no resume doc"
+
+printf 'WAITING:input:handoff respawn cap (3) hit — /resume manually: %s\n' "$short_doc" > "$lane/.claude/agent-state"
+printf '%s\n' "$TEST_TMP/moved.md" > "$lane/.claude/respawn-cap-doc"
+assert_contains "sidecar pointing at a missing doc falls back to the state line" "$(revive)" "doc=$short_doc"
+
 finish
