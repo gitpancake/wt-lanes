@@ -2,7 +2,7 @@
 # wt — spin up a worktree lane in one command.
 #
 # Usage:
-#   wt [--type <prefix>] <task-slug-or-ticket>     # single lane, one-shot pi (default)
+#   wt [--type <prefix>] <task-slug-or-ticket>     # single lane (default)
 #   wt --branch <name> [--type ...] <slug>         # single lane on an existing branch (e.g. a PR head)
 #   wt --base <ref> [--type ...] <slug>            # base the new lane branch on <ref> (default: origin default branch)
 #   wt --dag [--type <prefix>] <TICKET>            # parse plan DAG, spawn ready-set lanes (dormant)
@@ -59,7 +59,7 @@
 #     APFS-cloned for a bun workspace, plus `bun install` when the lane's
 #     lockfile differs. Opt out w/ WT_NO_DEPS=1.
 #   - .claude/agent-state seeded as IDLE (visible to agent-board)
-#   - In tmux: opens new window running pi, with optional initial prompt
+#   - In tmux: opens new window running the agent, with optional initial prompt
 #   - Outside tmux (agent Bash tools land here): opens the window in the `wt`
 #     session and links it into the attached session so it shows up in the
 #     user's cockpit. Opt out w/ WT_NO_LINK=1.
