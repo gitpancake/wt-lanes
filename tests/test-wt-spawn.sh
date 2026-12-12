@@ -80,6 +80,7 @@ out=$(cd "$repo" && "$WT" --branch feature/my-feature my-feature 2>&1); rc=$?
 assert_rc "--branch matching existing worktree's branch -> proceeds" $rc 0
 assert_contains "matching branch proceeds to spawn" "$out" "would spawn lane"
 
+<<<<<<< HEAD
 cap_root="$TEST_TMP/caproot"
 cap_repo="$cap_root/caprepo"
 git init -q -b main "$cap_repo"
@@ -127,5 +128,19 @@ out=$(cd "$repo" && PATH="$fake_bin:$PATH" TMUX=fake FAKE_TMUX_WINDOWS="" "$WT" 
 assert_contains "no clash -> ticket label kept" "$out" "label:    TEAM-123"
 out=$(cd "$repo" && PATH="$fake_bin:$PATH" TMUX=fake FAKE_TMUX_WINDOWS="TEAM-123" "$WT" TEAM-123-round-2)
 assert_contains "clash -> slug label" "$out" "label:    team-123-round-2"
+=======
+deps_repo="$TEST_TMP/deps-repo"
+git init -q -b main "$deps_repo"
+printf '{"name":"d"}\n' > "$deps_repo/package.json"
+printf 'node_modules/\n' > "$deps_repo/.gitignore"
+git -C "$deps_repo" add -A
+git -C "$deps_repo" -c user.email=t@t -c user.name=t commit -q -m init
+mkdir -p "$deps_repo/node_modules"
+git -C "$deps_repo" worktree add -q "$deps_repo/lane" -b feature/deps-lane
+eval "$(awk '/^provision_deps\(\) \{/,/^\}/' "$WT")"
+provision_deps "$deps_repo" "$deps_repo/lane" >/dev/null
+assert_eq "node_modules is linked" "$([[ -L "$deps_repo/lane/node_modules" ]] && echo link)" "link"
+assert_eq "linked node_modules is not listed by git status" "$(git -C "$deps_repo/lane" status --porcelain | grep node_modules || true)" ""
+>>>>>>> c6a4a66 (Keep a wt-linked node_modules out of git status and wt-gc's dirty check)
 
 finish

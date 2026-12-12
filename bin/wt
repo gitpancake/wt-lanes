@@ -374,6 +374,12 @@ provision_deps() {
 
   if (( ! needs_own_tree )); then
     ln -s "$repo/node_modules" "$wt/node_modules"
+    local exclude_file
+    exclude_file=$(git -C "$wt" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null || true)
+    if [[ -n "$exclude_file" ]] && ! grep -qxF '/node_modules' "$exclude_file" 2>/dev/null; then
+      mkdir -p "$(dirname "$exclude_file")"
+      echo '/node_modules' >> "$exclude_file"
+    fi
     echo "  deps:     linked -> $repo/node_modules"
     return 0
   fi
