@@ -224,14 +224,16 @@ ticket_file=""
 plan_slug=""
 is_epic=0
 
+raw_lower=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+
 if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
   ticket=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:lower:]' '[:upper:]')
   ticket_lower=$(printf '%s' "$ticket" | tr '[:upper:]' '[:lower:]')
   tail="${BASH_REMATCH[2]:-}"
   resolve_brief "$ticket" || true
-  if [[ -z "$ticket_file" && -n "$tail" ]] && resolve_brief "$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"; then
+  if [[ -z "$ticket_file" && -n "$tail" ]] && resolve_brief "$raw_lower"; then
     ticket=""
-    slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+    slug="$raw_lower"
     plan_slug="$slug"
     [[ "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
   elif [[ -n "$tail" ]]; then
@@ -256,7 +258,7 @@ if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
     fi
   fi
 else
-  slug=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+  slug="$raw_lower"
   plan_slug="$slug"
   resolve_brief "$slug" || true
   [[ -n "$ticket_file" && "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
