@@ -70,9 +70,12 @@ for root in $(printf '%s' "${WT_ROOTS:-$HOME/Documents/code}" | tr ':' ' '); do
     if (( check_pr )) && command -v gh >/dev/null 2>&1; then
       branch=$(git -C "$lane" branch --show-current 2>/dev/null || true)
       if [[ -n "$branch" ]]; then
-        merged=$(cd "$lane" && gh pr list --head "$branch" --state merged \
-          --json number --jq 'length' 2>/dev/null || echo 0)
-        [[ "${merged:-0}" -ge 1 ]] && resolved="DONE"
+        lane_head=$(git -C "$lane" rev-parse HEAD 2>/dev/null || true)
+        merged_heads=$(cd "$lane" && gh pr list --head "$branch" --state merged \
+          --json headRefOid --jq '.[].headRefOid' 2>/dev/null || true)
+        if [[ -n "$lane_head" ]] && printf '%s\n' "$merged_heads" | grep -qx "$lane_head"; then
+          resolved="DONE"
+        fi
       fi
     fi
 

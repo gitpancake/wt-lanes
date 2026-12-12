@@ -127,7 +127,10 @@ for a in "\$@"; do
 done
 case "\$1 \$2" in
   "pr list")
-    if [[ " \$* " == *" merged "* ]]; then echo 0; else echo 1; fi ;;
+    if [[ " \$* " == *" merged "* ]]; then
+      [[ -f "$TEST_TMP/merged-gh-fails" ]] && exit 1
+      cat "$TEST_TMP/merged-shas" 2>/dev/null
+    else echo 1; fi ;;
   "repo view") echo owner/repo ;;
   "api repos/owner/repo/commits/"*) cat "$TEST_TMP/check-runs.json" | jq -r "\$jq_filter" ;;
 esac
@@ -157,5 +160,19 @@ assert_eq "finalize: failed check blocks DONE" \
   "$(finalize_with '{"check_runs":[{"status":"completed","conclusion":"failure"}]}')" "untouched"
 assert_eq "finalize: no check-runs leaves state alone" \
   "$(finalize_with '{"check_runs":[]}')" "untouched"
+
+merged_with() {
+  rm -f "$fin_marker" "$TEST_TMP/merged-gh-fails" "$TEST_TMP/merged-shas"
+  [[ "$1" == "fail" ]] && touch "$TEST_TMP/merged-gh-fails"
+  [[ "$1" == "head" ]] && git -C "$fin_wt" rev-parse HEAD > "$TEST_TMP/merged-shas"
+  [[ "$1" == "other" ]] && echo 0000000000000000000000000000000000000000 > "$TEST_TMP/merged-shas"
+  printf '%s\n' '{"check_runs":[]}' > "$TEST_TMP/check-runs.json"
+  HOME="$fin_home" PATH="$fin_bin:$PATH" "$LANE_RUN" "$fin_wt" "$noop_agent" "kickoff" "" >/dev/null
+  if [[ -f "$fin_marker" ]]; then echo done; else echo untouched; fi
+}
+
+assert_eq "finalize: merged PR with another head sha leaves state alone" "$(merged_with other)" "untouched"
+assert_eq "finalize: merged PR with the lane head sha marks DONE" "$(merged_with head)" "done"
+assert_eq "finalize: gh failure on merged lookup leaves state alone" "$(merged_with fail)" "untouched"
 
 finish
