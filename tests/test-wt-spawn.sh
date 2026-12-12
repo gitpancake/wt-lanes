@@ -118,8 +118,6 @@ assert_rc "dead lane not counted" $rc 0
 
 for pid in $cap_pids; do kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
 
-finish
-
 fake_bin="$TEST_TMP/fakebin"
 mkdir -p "$fake_bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_TMUX_WINDOWS"\n' > "$fake_bin/tmux"
@@ -129,3 +127,5 @@ out=$(cd "$repo" && PATH="$fake_bin:$PATH" TMUX=fake FAKE_TMUX_WINDOWS="" "$WT" 
 assert_contains "no clash -> ticket label kept" "$out" "label:    TEAM-123"
 out=$(cd "$repo" && PATH="$fake_bin:$PATH" TMUX=fake FAKE_TMUX_WINDOWS="TEAM-123" "$WT" TEAM-123-round-2)
 assert_contains "clash -> slug label" "$out" "label:    team-123-round-2"
+
+finish
