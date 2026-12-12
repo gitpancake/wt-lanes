@@ -88,6 +88,20 @@ assert_eq "cap: kickoff + 3 respawns" "$(wc -l < "$calls" | tr -d ' ')" "4"
 assert_contains "cap re-tags WAITING:input" "$(cat "$wt/.claude/agent-state")" "WAITING:input:handoff respawn cap"
 assert_eq "cap clears sentinel" "$(cat "$wt/.claude/handoff-doc" 2>/dev/null || echo none)" "none"
 
+# 5b) a doc path far longer than the state line can hold: lane-pause truncates
+#     the tag, so the full path must survive in the respawn-cap-doc sidecar.
+reset
+long_doc="$TEST_TMP/$(printf 'd%.0s' $(seq 1 200)).md"
+for n in 1 2 3 4; do
+  printf 'HANDOFF:%s\n' "$long_doc" > "$TEST_TMP/state.$n"
+  printf '%s\n' "$long_doc" > "$TEST_TMP/sentinel.$n"
+done
+HOME="$sandbox_home" WT_MAX_RESPAWNS=3 CLAUDE_PROJECT_DIR="$wt" \
+  "$LANE_RUN" "$wt" "$agent" "kickoff" "$template" >/dev/null
+assert_eq "cap keeps the full long doc path" "$(cat "$wt/.claude/respawn-cap-doc" 2>/dev/null || echo none)" "$long_doc"
+assert_eq "cap tag stays within the board width" "$([[ $(wc -c < "$wt/.claude/agent-state") -le 200 ]] && echo fits || echo long)" "fits"
+rm -f "$wt/.claude/respawn-cap-doc"
+
 # 6) an outage revive launches the runner with `--resume <id>` in agent_cmd.
 #    A respawn must drop it, or every "fresh" session reopens the same one.
 reset

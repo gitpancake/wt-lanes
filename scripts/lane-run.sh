@@ -107,6 +107,7 @@ while :; do
   # handoff (2026-10-15: one lane ran to 760K ctx across three "handoffs").
   agent_cmd=$(printf '%s' "$agent_cmd" | sed -E 's/[[:space:]]+(--resume|-r)[[:space:]]+[^[:space:]]+//g; s/[[:space:]]+--continue([[:space:]]|$)/\1/g')
   if (( respawns >= max_respawns )); then
+    printf '%s\n' "$doc" > "$wt_path/.claude/respawn-cap-doc"
     "$HOME/.claude/scripts/lane-pause.sh" input \
       "handoff respawn cap ($max_respawns) hit — /resume manually: $doc"
     exit 0
