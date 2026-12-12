@@ -34,10 +34,13 @@ load_fragments() {
 }
 
 # The doc the lane was told to resume from: explicit arg, else the path
-# lane-pause recorded in the state line.
+# lane-run saved in the respawn-cap-doc sidecar (the state line truncates long
+# paths), else the path lane-pause recorded in the state line.
 resolve_doc() {
-  local dir=$1 explicit=${2:-} state
+  local dir=$1 explicit=${2:-} state saved
   if [[ -n "$explicit" ]]; then printf '%s' "$explicit"; return 0; fi
+  saved=$(head -n1 "$dir/.claude/respawn-cap-doc" 2>/dev/null)
+  if [[ -n "$saved" ]]; then printf '%s' "$saved"; return 0; fi
   state=$(lane_state "$dir")
   case "$state" in
     *"/resume manually: "*) printf '%s' "${state##*/resume manually: }" ;;
@@ -84,7 +87,7 @@ revive_one() {
   # tab reopens still flagged and the board keeps reporting a blocker that the
   # revive just resolved.
   printf 'IDLE\n' > "$dir/.claude/agent-state"
-  rm -f "$dir/.claude/tmux-paint" "$dir/.claude/handoff-doc"
+  rm -f "$dir/.claude/tmux-paint" "$dir/.claude/handoff-doc" "$dir/.claude/respawn-cap-doc"
 
   lane_cmd="$HOME/.claude/scripts/lane-run.sh $(printf '%q' "$dir") $(printf '%q' "$agent_cmd") $(printf '%q' "$prompt") $(printf '%q' "$resume_template")"
   tmux new-window -n "$label" -c "$dir" "$lane_cmd" || return 1
