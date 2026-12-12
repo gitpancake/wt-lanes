@@ -69,7 +69,7 @@ Optional: `jq`, `gh`, `terminal-notifier` (macOS) / `notify-send` (linux).
 ```bash
 wt my-feature                          # spawn a lane on a fresh branch
 wt --branch existing-pr-branch         # spawn a lane on an existing branch
-wt --dag epic-slug                     # spawn ready-set lanes from a plan DAG
+wt --dag epic-slug                     # spawn ready-set lanes from a plan DAG (dormant; needs ~/.claude/plans/<TICKET>.md)
 wt-gc                                  # reap dead lanes
 ```
 
@@ -153,8 +153,14 @@ LANE_CTX_POST_PR_REFIRE=15000                  # repeat interval past the last p
 wt-lanes/
 ├── bin/                  on-PATH executables
 │   ├── wt                lane spawner
-│   └── wt-gc             dead-lane reaper
+│   ├── wt-gc             dead-lane reaper
+│   └── lane-sweeper      periodic reaper for runaway build processes across all lanes
 ├── scripts/              called by absolute path from wt + hooks
+│   ├── lane-run.sh       lane runner: respawns the agent to /resume a handoff doc
+│   ├── lane-done.sh      final call: marks the lane DONE
+│   ├── lane-handoff.sh   final call: marks the lane HANDOFF and TERMs its claude
+│   ├── lane-revive.sh    restarts a lane from its handoff doc
+│   ├── lane-state-sweep.sh  clears wedged agent-state files
 │   ├── lane-watch.sh     per-lane monitor pane
 │   ├── lane-pause.sh     manual state writer
 │   ├── lane-paint.sh     colours a lane's tmux tab by state
