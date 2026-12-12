@@ -168,7 +168,7 @@ for root in "${ROOTS[@]}"; do
       # — that's where ALL wt/hook scratch lives (agent-state, agent-pid,
       # tmux-window, parent-cwd, ctx-cache, settings.local.json, precheck
       # logs), and git collapses the whole dir to '?? .claude/' anyway —
-      # plus .env.local.port and a node_modules symlink wt made. Modified TRACKED files still count as dirty.
+      # plus .env.local.port. Modified TRACKED files still count as dirty.
       linked_deps=""
       [[ -L "$wt/node_modules" ]] && linked_deps='|node_modules$'
       dirty=$(git -C "$wt" status --porcelain 2>/dev/null \
