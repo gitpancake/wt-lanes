@@ -82,7 +82,7 @@ wait "$fake_pid" 2>/dev/null
 #    the spent sentinel is dropped so nothing respawns a finished lane.
 spawn_fake
 CLAUDE_PROJECT_DIR="$wt" WT_HANDOFF_KILL_GRACE=3 "$LANE_HANDOFF" "$doc" >/dev/null 2>&1
-printf 'DONE\n' > "$wt/.claude/agent-state"
+CLAUDE_PROJECT_DIR="$wt" TMUX= "$REPO_DIR/scripts/lane-done.sh" >/dev/null 2>&1
 sleep 5
 if kill -0 "$fake_pid" 2>/dev/null; then
   pass "DONE lane not killed"
@@ -93,5 +93,21 @@ kill -9 "$fake_pid" 2>/dev/null
 wait "$fake_pid" 2>/dev/null
 assert_eq "DONE state preserved" "$(cat "$wt/.claude/agent-state")" "DONE"
 assert_eq "DONE clears sentinel" "$(cat "$wt/.claude/handoff-doc" 2>/dev/null || echo none)" "none"
+
+# 7) a precheck pass writes DONE too, but never removes the sentinel: the
+#    session must still be recycled.
+rm -f "$wt/.claude/agent-state" "$wt/.claude/handoff-doc"
+spawn_fake
+CLAUDE_PROJECT_DIR="$wt" WT_HANDOFF_KILL_GRACE=3 "$LANE_HANDOFF" "$doc" >/dev/null 2>&1
+printf 'DONE\n' > "$wt/.claude/agent-state"
+dead=no
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  kill -0 "$fake_pid" 2>/dev/null || { dead=yes; break; }
+  sleep 1
+done
+assert_eq "precheck DONE does not cancel handoff" "$dead" "yes"
+assert_eq "sentinel survives precheck DONE" "$(cat "$wt/.claude/handoff-doc" 2>/dev/null || echo none)" "$doc"
+kill -9 "$fake_pid" 2>/dev/null
+wait "$fake_pid" 2>/dev/null
 
 finish

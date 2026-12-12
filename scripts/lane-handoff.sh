@@ -93,12 +93,13 @@ esac
 grace=${WT_HANDOFF_KILL_GRACE:-20}
 (
   sleep "$grace"
-  # The lane may have kept working past the contract and even declared DONE.
-  # DONE wins — never kill a finished lane into a respawn; drop the sentinel
-  # so a later session exit can't resurrect the spent handoff. Anything else:
-  # re-assert HANDOFF so the board shows the truth while the runner recycles
+  # lane-done/lane-pause delete the sentinel, so a missing sentinel means the
+  # lane made a deliberate final call during the grace: leave it alone. Never
+  # read agent-state here — the precheck also writes DONE, and a passing
+  # precheck must not cancel a handoff.
+  [[ -f "$doc_file" ]] || exit 0
+  # Re-assert HANDOFF so the board shows the truth while the runner recycles
   # (the respawn itself keys off the sentinel, immune to hook clobbers).
-  [[ "$(tail -n1 "$state_file" 2>/dev/null)" == "DONE" ]] && { rm -f "$doc_file"; exit 0; }
   retmp="$state_file.tmp.handoff.$$"
   printf 'HANDOFF:%s\n' "$doc" > "$retmp" && mv -f "$retmp" "$state_file"
   kill -TERM "$lane_pid" 2>/dev/null
