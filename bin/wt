@@ -456,6 +456,13 @@ spawn_lane() {
     return 1
   fi
 
+  if [[ -n "${branch_override:-}" && -z "$existing_wt" && -d "$s_wt" ]]; then
+    local dir_branch
+    dir_branch=$(git -C "$s_wt" branch --show-current 2>/dev/null || true)
+    echo "wt: --branch '$s_branch' requested but worktree $s_wt is on '${dir_branch:-<detached or not a worktree>}' — refusing to run the lane on the wrong branch. Check out '$s_branch' there yourself or pick another slug." >&2
+    return 1
+  fi
+
   if [[ "${WT_DRY_RUN:-}" == "1" ]]; then
     echo "wt[dry-run]: would spawn lane"
     echo "  slug:     $s_slug"

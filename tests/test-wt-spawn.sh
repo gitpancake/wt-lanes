@@ -62,4 +62,15 @@ out=$(cd "$repo" && "$WT" live-lane 2>&1); rc=$?
 assert_rc "no live agent -> reuse allowed" $rc 0
 assert_contains "reuse proceeds to spawn" "$out" "would spawn lane"
 
+git -C "$repo" worktree add -q -b feature/my-feature "$repo/.claude/worktrees/my-feature"
+
+out=$(cd "$repo" && "$WT" --branch feature/existing-pr my-feature 2>&1); rc=$?
+assert_rc "--branch differing from existing worktree's branch -> refused" $rc 1
+assert_contains "refusal names the requested branch" "$out" "feature/existing-pr"
+assert_contains "refusal names the worktree's branch" "$out" "feature/my-feature"
+
+out=$(cd "$repo" && "$WT" --branch feature/my-feature my-feature 2>&1); rc=$?
+assert_rc "--branch matching existing worktree's branch -> proceeds" $rc 0
+assert_contains "matching branch proceeds to spawn" "$out" "would spawn lane"
+
 finish
