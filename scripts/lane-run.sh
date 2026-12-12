@@ -74,11 +74,12 @@ finalize_if_shipped() {
   sha=$(git -C "$wt_path" rev-parse HEAD 2>/dev/null)
   repo=$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null)
   [[ -n "$sha" && -n "$repo" ]] || return 0
-  # Every completed check-run on this sha succeeded, and at least one ran.
+  # At least one check-run ran, every one has completed, and all succeeded.
   checks=$(gh api "repos/$repo/commits/$sha/check-runs" \
-    --jq '[.check_runs[] | select(.status == "completed")] as $done
-          | if ($done | length) == 0 then "none"
-            elif ($done | map(select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | length) == 0 then "green"
+    --jq '.check_runs as $all
+          | if ($all | length) == 0 then "none"
+            elif ($all | map(select(.status != "completed")) | length) > 0 then "pending"
+            elif ($all | map(select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | length) == 0 then "green"
             else "red" end' 2>/dev/null)
   [[ "$checks" == "green" ]] && "$HOME/.claude/scripts/lane-done.sh"
   return 0
