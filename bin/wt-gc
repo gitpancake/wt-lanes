@@ -21,7 +21,7 @@
 #      ENOENT /bin/sh and strands the lane.
 #   1. State file mtime older than threshold (skipped when --reap-merged matches)
 #   2. Working tree clean (no uncommitted changes) — NEVER skipped, even with --force-merged
-#   3. No unpushed commits on the worktree's branch (or upstream missing AND branch merged to main)
+#   3. No unpushed commits on the worktree's branch (or upstream missing AND branch merged to main or its PR merged)
 #
 # Notify channel: ~/.claude/logs/wt-gc-notify.log accumulates NOTIFY lines for
 # dirty-but-very-old lanes. Reviewed manually; not auto-removed (user work preserved).
@@ -201,7 +201,7 @@ for root in "${ROOTS[@]}"; do
             break
           fi
         done
-        if [[ -z "$merged_into" ]]; then
+        if [[ -z "$merged_into" ]] && (( ! pr_merged )); then
           log "SKIP $lane — no upstream and not merged to main/master (age ${age_h}h)"
           skipped=$((skipped + 1))
           continue
