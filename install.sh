@@ -41,8 +41,9 @@ optional() {
 require git "https://git-scm.com"
 require tmux "brew install tmux  /  apt install tmux"
 require bash "shipped with your OS"
-optional jq "brew install jq  /  apt install jq — used by the PreToolUse state hook to extract tool names; degrades to 'thinking'"
+optional jq "brew install jq  /  apt install jq — used by the PreToolUse state hook to extract tool names (degrades to 'thinking') and by lane-ctx-nudge to read context size (degrades to no nudges)"
 optional terminal-notifier "brew install terminal-notifier — macOS lane notifications"
+optional gh "https://cli.github.com — lane-ctx-nudge uses it to see whether the lane's PR is open; without it the pre-PR tiers always apply"
 optional notify-send "apt install libnotify-bin — linux lane notifications"
 
 log "installing from $REPO_DIR"
@@ -101,7 +102,9 @@ Two manual steps remain — these touch files wt-lanes shouldn't auto-edit:
          { "matcher": "*", "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/agent-state-idle.sh" }] },
          { "matcher": "*", "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/precheck-stop.sh" }] }
        ],
-       "Notification":   [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/agent-state-waiting.sh" }] }]
+       "Notification":   [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/agent-state-waiting.sh" }] }],
+       "PostToolUse":    [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/lane-ctx-nudge.sh" }] }],
+       "SessionEnd":     [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ~/.claude/hooks/lane-reaper.sh" }] }]
      }
    }
 
