@@ -40,4 +40,14 @@ out=$(cd "$wt" && env -u TMUX PATH="/usr/bin:/bin" CLAUDE_PROJECT_DIR="$wt" "$LA
 assert_rc "no gh skips the gate" "$rc" 0
 assert_eq "no gh writes DONE" "$(cat "$wt/.claude/agent-state")" "DONE"
 
+# 8) run from a subdirectory of a git lane with CLAUDE_PROJECT_DIR unset ->
+#    state lands at the worktree root, not the subdirectory.
+gitlane="$TEST_TMP/gitlane"
+mkdir -p "$gitlane/apps/web"
+git -C "$gitlane" init -q
+stub_gh 0 "all pass"
+(cd "$gitlane/apps/web" && env -u TMUX -u CLAUDE_PROJECT_DIR PATH="$TEST_TMP/bin:$PATH" "$LANE_DONE" >/dev/null 2>&1)
+assert_eq "subdir run writes DONE at root" "$(cat "$gitlane/.claude/agent-state" 2>/dev/null || echo none)" "DONE"
+assert_no_dir "subdir run leaves no .claude in subdir" "$gitlane/apps/web/.claude"
+
 finish

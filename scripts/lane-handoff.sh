@@ -53,7 +53,11 @@ fi
 # we just handed off is far younger than the window, so this never eats it.
 find "$HOME/.claude/handoffs" -maxdepth 1 -name '*.md' -mtime +"${HANDOFF_RETENTION_DAYS:-14}" -delete 2>/dev/null || true
 
-dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+if [[ -z "${CLAUDE_PROJECT_DIR:-}" ]]; then
+  CLAUDE_PROJECT_DIR=$(git rev-parse --show-toplevel 2>/dev/null) || CLAUDE_PROJECT_DIR="$PWD"
+fi
+export CLAUDE_PROJECT_DIR
+dir="$CLAUDE_PROJECT_DIR"
 mkdir -p "$dir/.claude"
 state_file="$dir/.claude/agent-state"
 # Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.

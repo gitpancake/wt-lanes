@@ -110,4 +110,14 @@ assert_eq "sentinel survives precheck DONE" "$(cat "$wt/.claude/handoff-doc" 2>/
 kill -9 "$fake_pid" 2>/dev/null
 wait "$fake_pid" 2>/dev/null
 
+# 8) run from a subdirectory of a git lane with CLAUDE_PROJECT_DIR unset ->
+#    state + sentinel land at the worktree root.
+gitwt="$TEST_TMP/grepo/.claude/worktrees/lane"
+mkdir -p "$gitwt/apps/web"
+git -C "$gitwt" init -q
+(cd "$gitwt/apps/web" && env -u CLAUDE_PROJECT_DIR "$LANE_HANDOFF" "$doc" >/dev/null 2>&1)
+assert_eq "subdir run writes state at root" "$(cat "$gitwt/.claude/agent-state" 2>/dev/null || echo none)" "HANDOFF:$doc"
+assert_eq "subdir run writes sentinel at root" "$(cat "$gitwt/.claude/handoff-doc" 2>/dev/null || echo none)" "$doc"
+assert_no_dir "subdir run leaves no .claude in subdir" "$gitwt/apps/web/.claude"
+
 finish
