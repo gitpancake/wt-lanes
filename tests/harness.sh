@@ -26,6 +26,10 @@ assert_contains() {
   if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1" "'$3' not found in: $2"; fi
 }
 
+assert_not_contains() {
+  if [[ "$2" != *"$3"* ]]; then pass "$1"; else fail "$1" "'$3' found in: $2"; fi
+}
+
 # assert_rc <name> <got> <expected>
 assert_rc() {
   if [[ "$2" -eq "$3" ]]; then pass "$1"; else fail "$1" "expected rc $3, got rc $2"; fi
