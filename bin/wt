@@ -881,7 +881,7 @@ for i in "${ready_idx[@]}"; do
   for prev in "${spawn_touches[@]:-}"; do
     [[ -z "$prev" ]] && continue
     IFS=',' read -r -a prev_paths <<< "$prev"
-    for p in "${my_paths[@]}"; do
+    for p in "${my_paths[@]:-}"; do
       [[ -z "$p" ]] && continue
       for q in "${prev_paths[@]}"; do
         [[ -z "$q" ]] && continue
