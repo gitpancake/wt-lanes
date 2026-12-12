@@ -97,6 +97,7 @@ set -m
 ) </dev/null >/dev/null 2>&1 &
 worker_pid=$!
 disown 2>/dev/null || true
+set +m
 echo "$worker_pid" > "$pid_file"
 
 exit 0
