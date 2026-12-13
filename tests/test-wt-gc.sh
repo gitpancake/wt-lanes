@@ -124,6 +124,15 @@ assert_no_dir "no upstream + merged PR -> reaped" "$lanes/squashed"
 assert_dir "no upstream + no merged PR -> kept" "$lanes/unmerged-noup"
 assert_contains "no-upstream skip logged" "$out" "SKIP unmerged-noup — no upstream and not merged"
 
+mk_lane merged-live feature/merged-live
+"$TEST_TMP/claude" 300 &
+merged_live_pid=$!
+echo "$merged_live_pid" > "$lanes/merged-live/.claude/agent-pid"
+out=$(PATH="$TEST_TMP/ghbin:$PATH" GH_MERGED_BRANCHES="feature/merged-live" WT_ROOTS="$root" "$GC" --reap-merged)
+assert_dir "merged PR + idle live session -> lane kept" "$lanes/merged-live"
+assert_contains "merged lane with live session skip logged" "$out" "SKIP merged-live — live claude session (pid $merged_live_pid"
+kill "$merged_live_pid" 2>/dev/null; wait "$merged_live_pid" 2>/dev/null
+
 dot_home="$TEST_TMP/dothome"
 dot_repo="$dot_home/.dotrepo"
 mkdir -p "$dot_home/.claude"
