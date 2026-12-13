@@ -71,9 +71,7 @@ touch -t 202001010000 "$lanes/old-live/.claude/agent-state"
 
 mk_lane old-pi feature/old-pi
 age_lane old-pi
-mkdir -p "$TEST_TMP/pibin"
-ln -s "$(command -v sleep)" "$TEST_TMP/pibin/pi"
-"$TEST_TMP/pibin/pi" 300 &
+(exec -a pi sleep 300) &
 pi_pid=$!
 echo "$pi_pid" > "$lanes/old-pi/.claude/agent-pid"
 touch -t 202001010000 "$lanes/old-pi/.claude/agent-state"
