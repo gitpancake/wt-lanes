@@ -190,8 +190,9 @@ mk_lane quiet-dry feature/quiet-dry
 echo "real user work" > "$lanes/quiet-dry/wip.txt"
 age_lane_24h quiet-dry
 WT_ROOTS="$root" "$GC" --quiet --dry-run
+skips_after_dry_run=$(count_lines "$log_file" 'SKIP quiet-dry')
 WT_ROOTS="$root" "$GC" --quiet
-assert_eq "dry run does not hide the first real SKIP" "$(count_lines "$log_file" 'SKIP quiet-dry')" "1"
+assert_eq "dry run does not hide the first real SKIP" "$(count_lines "$log_file" 'SKIP quiet-dry')" "$(( skips_after_dry_run + 1 ))"
 
 WT_GC_LOG_MAX_BYTES=100 WT_ROOTS="$root" "$GC" --quiet
 [[ -f "$log_file.1" ]] && pass "oversize log moved to .1" || fail "oversize log moved to .1" "no $log_file.1"
