@@ -16,7 +16,7 @@
 #
 # Safety checks (all must pass, unless --force):
 #   0. No live claude session in the lane (agent-pid / sessions/* pid alive and
-#      its comm matches *claude*) — NEVER skipped, even with --force. Removing
+#      its comm matches *claude* or pi) — NEVER skipped, even with --force. Removing
 #      the cwd under a running session makes every later hook spawn fail with
 #      ENOENT /bin/sh and strands the lane.
 #   1. State file mtime older than threshold (skipped when --reap-merged matches)

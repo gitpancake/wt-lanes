@@ -37,7 +37,7 @@ _atomic_write() {
 
 # Walk up to find the parent agent process (claude or pi). Hook script's $$ is bash; one or
 # two parents up is the agent. Cap depth so we don't loop forever on weird trees.
-_find_claude_pid() {
+_find_agent_pid() {
   local pid=$$ comm i
   for i in 1 2 3 4 5; do
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
@@ -78,7 +78,7 @@ write_state() {
   fi
 
   local claude_pid
-  claude_pid=$(_find_claude_pid) || claude_pid=""
+  claude_pid=$(_find_agent_pid) || claude_pid=""
 
   if [[ "$dir" == */.claude/worktrees/* ]]; then
     mkdir -p "$dir/.claude"
