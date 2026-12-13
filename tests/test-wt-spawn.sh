@@ -162,6 +162,7 @@ assert_eq "dry run does not call wt-gc" "$([[ -e "$TEST_TMP/gc-called" ]] && ech
 dag_home="$TEST_TMP/dag-home"
 mkdir -p "$dag_home/.claude/plans"
 ln -s "$REPO_DIR/scripts" "$dag_home/.claude/scripts"
+cp "$REPO_DIR/share/agent-select.sh" "$dag_home/.claude/agent-select.sh"
 cat > "$dag_home/.claude/plans/TEAM-7.md" <<'EOF'
 <!-- slice-dag:start -->
 slices:
