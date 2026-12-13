@@ -9,6 +9,11 @@ mkdir -p "$fake_home/.dotrepo/.claude/worktrees/dot-lane" \
          "$fake_home/Documents/code/repo/.claude/worktrees/code-lane" \
          "$fake_home/Documents/code/.hidden/.claude/worktrees/hidden-code-lane" \
          "$fake_home/norepo/src"
+for lane in "$fake_home"/.dotrepo/.claude/worktrees/dot-lane "$fake_home"/plain/.claude/worktrees/plain-lane \
+            "$fake_home"/Documents/code/repo/.claude/worktrees/code-lane \
+            "$fake_home"/Documents/code/.hidden/.claude/worktrees/hidden-code-lane; do
+  echo "gitdir: x" > "$lane/.git"
+done
 
 shell_lanes() {
   HOME="$fake_home" bash -c 'source "$1"; list_lane_dirs' _ "$REPO_DIR/share/lane-dirs.sh" | sort

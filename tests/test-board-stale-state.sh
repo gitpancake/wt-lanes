@@ -27,4 +27,26 @@ assert_eq "hook-written WAITING:input, dead pid, heals" "$(state_after_render WA
 assert_eq "untagged WAITING, no pid, heals" "$(state_after_render WAITING no-pid)" "IDLE"
 assert_eq "ACTIVE, dead pid, heals" "$(state_after_render ACTIVE with-dead-pid)" "IDLE"
 
+husk="$TEST_TMP/proj/.claude/worktrees/husk"
+mkdir -p "$husk/.claude" "$TEST_TMP/proj/.claude/worktrees/real"
+echo IDLE > "$husk/.claude/agent-state"
+echo gitdir: x > "$TEST_TMP/proj/.claude/worktrees/real/.git"
+mkdir -p "$TEST_TMP/proj/.claude/worktrees/real/.claude"
+echo IDLE > "$TEST_TMP/proj/.claude/worktrees/real/.claude/agent-state"
+fake_jsonl="$TEST_TMP/fake.jsonl"
+echo '{"usage":{"input_tokens":5}}' > "$fake_jsonl"
+husk_probe=$(BOARD="$BOARD" ROOT="$TEST_TMP" HUSK="$husk" JSONL="$fake_jsonl" python3 - <<'PY'
+import importlib.util, os
+spec = importlib.util.spec_from_file_location("board", os.environ["BOARD"])
+board = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(board)
+board.ROOTS[:] = [os.environ["ROOT"]]
+lanes = [os.path.basename(p) for p in board.collect_root_lanes()]
+board.enc_project_dir = lambda d: os.path.dirname(os.environ["JSONL"])
+board.lane_ctx_tokens(os.environ["HUSK"])
+print(",".join(sorted(lanes)), os.path.exists(os.path.join(os.environ["HUSK"], ".claude", "ctx-cache")))
+PY
+)
+assert_eq "board skips husk, keeps worktree; no cache written in husk" "$husk_probe" "real False"
+
 finish

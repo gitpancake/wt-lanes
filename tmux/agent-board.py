@@ -210,7 +210,13 @@ def enc_project_dir(cwd):
     return str(HOME / ".claude" / "projects" / enc)
 
 
+def is_git_worktree(lane_dir):
+    return os.path.lexists(os.path.join(lane_dir, ".git"))
+
+
 def lane_ctx_tokens(lane_dir):
+    if not is_git_worktree(lane_dir):
+        return None
     files = glob.glob(os.path.join(enc_project_dir(lane_dir), "*.jsonl"))
     latest = max(files, key=os.path.getmtime, default="")
     if not latest:
@@ -352,7 +358,7 @@ def collect_root_lanes():
     for root in ROOTS:
         for pattern in ("*", ".[!.]*"):
             for wt in sorted(glob.glob(os.path.join(glob.escape(root), pattern, ".claude", "worktrees", "*/"))):
-                if os.path.isdir(wt) and wt.rstrip("/") not in found:
+                if os.path.isdir(wt) and is_git_worktree(wt) and wt.rstrip("/") not in found:
                     found.append(wt.rstrip("/"))
     return found
 
