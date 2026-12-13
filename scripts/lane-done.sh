@@ -24,12 +24,13 @@ refuse_broken_images() {
   body=$(cd "$dir" && gh pr view --json body --jq .body 2>/dev/null) \
     || refuse "could not read the PR body to check its images"
   broken=$(printf '%s\n' "$body" \
-    | awk '/^[[:space:]]*```/ { fenced = !fenced; next } !fenced' \
+    | awk '/^[[:space:]]*(```|~~~)/ { fenced = !fenced; next } !fenced' \
     | sed -E 's/`[^`]*`//g' \
     | tr '\n' ' ' \
+    | sed -E 's/<!--([^-]|-[^-]|--[^>])*-->//g' \
     | grep -oiE '!\[[^]]*\]\(<?[^)[:space:]>]+|<img[^>]*[[:space:]]src=["'"'"']?[^"'"'"'[:space:]>]+' \
     | sed -E 's/^!\[[^]]*\]\(<?//; s/^<img[^>]*src=["'"'"']?//I' \
-    | grep -vE '^(https?:)?//|^data:' || true)
+    | grep -viE '^(https?:)?//|^data:' || true)
   [[ -z "$broken" ]] || refuse "the PR body has images that will not load; use an https URL or an upload that gh pr edit --attach rewired:
 $broken"
 }

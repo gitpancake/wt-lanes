@@ -105,6 +105,13 @@ out=$(run_done); rc=$?
 assert_rc "angle-bracket https image accepted" "$rc" 0
 rm -f "$wt/.claude/agent-state"
 
+set_body '<!-- Add a screenshot: ![alt](path/to/img.png)
+-->
+![a](HTTPS://example.com/x.png)'
+out=$(run_done); rc=$?
+assert_rc "html comment ignored, uppercase scheme accepted" "$rc" 0
+rm -f "$wt/.claude/agent-state"
+
 set_body 'no images here, see [a link](docs/readme.md)'
 out=$(run_done); rc=$?
 assert_rc "body without images accepted" "$rc" 0
