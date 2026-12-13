@@ -141,12 +141,14 @@ mk_husk() {
   echo IDLE > "$lanes/$1/.claude/agent-state"
 }
 mk_husk husk-empty
+mk_husk husk-young
 mk_husk husk-live
 "$TEST_TMP/claude" 300 &
 husk_pid=$!
 echo "$husk_pid" > "$lanes/husk-live/.claude/agent-pid"
 mk_husk husk-extra
 echo "stray" > "$lanes/husk-extra/notes.txt"
+for h in husk-empty husk-live husk-extra; do age_lane "$h"; done
 
 out=$(WT_ROOTS="$root" "$GC" --dry-run)
 assert_contains "husk dry-run named" "$out" "DRY-RUN would clear husk husk-empty"
@@ -159,6 +161,7 @@ assert_dir "live husk kept" "$lanes/husk-live"
 assert_contains "live husk skipped" "$out" "SKIP husk-live — live claude session (pid $husk_pid"
 assert_dir "husk with outside file kept" "$lanes/husk-extra"
 assert_contains "husk with outside file reported" "$out" "SKIP husk-extra — not a worktree but holds files outside .claude/"
+assert_dir "young husk kept" "$lanes/husk-young"
 kill "$husk_pid" 2>/dev/null || true
 
 finish

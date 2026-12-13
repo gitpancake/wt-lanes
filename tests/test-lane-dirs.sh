@@ -8,7 +8,8 @@ mkdir -p "$fake_home/.dotrepo/.claude/worktrees/dot-lane" \
          "$fake_home/plain/.claude/worktrees/plain-lane" \
          "$fake_home/Documents/code/repo/.claude/worktrees/code-lane" \
          "$fake_home/Documents/code/.hidden/.claude/worktrees/hidden-code-lane" \
-         "$fake_home/norepo/src"
+         "$fake_home/norepo/src" \
+         "$fake_home/plain/.claude/worktrees/husk-lane"
 for lane in "$fake_home"/.dotrepo/.claude/worktrees/dot-lane "$fake_home"/plain/.claude/worktrees/plain-lane \
             "$fake_home"/Documents/code/repo/.claude/worktrees/code-lane \
             "$fake_home"/Documents/code/.hidden/.claude/worktrees/hidden-code-lane; do
@@ -47,5 +48,8 @@ assert_eq "board matches the shell helper under WT_ROOTS" "$(board_lanes)" "$ove
 export WT_ROOTS="$fake_home/Documents/code:$fake_home/Documents/code/"
 assert_eq "a root named twice lists each lane once" "$(shell_lanes | wc -l | tr -d ' ')" "2"
 assert_eq "board dedupes a root named twice" "$(board_lanes | wc -l | tr -d ' ')" "2"
+
+assert_eq "worktree lister skips a husk" "$(shell_lanes | grep -c husk-lane)" "0"
+assert_contains "folder lister keeps a husk" "$(unset WT_ROOTS; HOME="$fake_home" bash -c 'source "$1"; list_lane_folders' _ "$REPO_DIR/share/lane-dirs.sh")" "husk-lane"
 
 finish
