@@ -18,6 +18,7 @@
 set -u
 
 source "$HOME/.claude/lane-windows.sh"
+source "$HOME/.claude/agent-select.sh"
 
 WT_BIN=$(command -v wt) || { printf 'lane-revive: wt not on PATH\n' >&2; exit 1; }
 [[ -L "$WT_BIN" ]] && WT_BIN=$(readlink "$WT_BIN")
@@ -71,7 +72,7 @@ revive_one() {
   fi
 
   agent_cmd="${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}"
-  if [[ "${WT_ULTRACODE:-0}" == "1" && "$agent_cmd" == *claude* ]]; then
+  if [[ "${WT_ULTRACODE:-0}" == "1" ]] && is_claude_launcher "$agent_cmd"; then
     agent_cmd="$agent_cmd --effort ultracode"
   fi
 

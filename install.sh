@@ -9,6 +9,7 @@
 #   hooks/*                 →  ~/.claude/hooks/             (registered in settings.json)
 #   share/agent-state-vocab →  ~/.claude/agent-state-vocab.md
 #   share/lane-windows.sh   →  ~/.claude/lane-windows.sh    (tab palette + lookup)
+#   share/agent-select.sh   →  ~/.claude/agent-select.sh    (WT_AGENT → launch command)
 #   tmux/agent-board.sh     →  ~/.tmux/agent-board.sh       (pinned status board)
 #   tmux/lane-menu.sh       →  ~/.tmux/lane-menu.sh         (lane jump menu)
 #
@@ -80,6 +81,7 @@ done
 link "$REPO_DIR/share/agent-state-vocab.md" "$HOME/.claude/agent-state-vocab.md"
 link "$REPO_DIR/share/state-codes.sh" "$HOME/.claude/state-codes.sh"
 link "$REPO_DIR/share/lane-windows.sh" "$HOME/.claude/lane-windows.sh"
+link "$REPO_DIR/share/agent-select.sh" "$HOME/.claude/agent-select.sh"
 
 # tmux agent-board + lane jump menu
 link "$REPO_DIR/tmux/agent-board.sh" "$HOME/.tmux/agent-board.sh"

@@ -69,13 +69,7 @@
 
 set -euo pipefail
 
-case "${WT_AGENT:-claude}" in
-  claude) ;;
-  pye)
-    : "${WT_AGENT_CMD:=pi --model ${WT_PI_MODEL:-fireworks/accounts/fireworks/models/glm-5p3}}"
-    ;;
-  *) echo "wt: unknown WT_AGENT='$WT_AGENT' (expected claude or pye)" >&2; exit 1 ;;
-esac
+source "$HOME/.claude/agent-select.sh"
 
 # ---- arg parse -------------------------------------------------------------
 
@@ -488,7 +482,7 @@ spawn_lane() {
   # from --help but real); appended to agent_cmd (not env) so it survives
   # tmux's env scrubbing and lane-run.sh respawns. Pi lanes untouched.
   local s_resume="${resume_template:-}"
-  if [[ "${WT_ULTRACODE:-0}" == "1" && "$agent_cmd" == *claude* ]]; then
+  if [[ "${WT_ULTRACODE:-0}" == "1" ]] && is_claude_launcher "$agent_cmd"; then
     agent_cmd="$agent_cmd --effort ultracode"
   fi
 
@@ -722,7 +716,7 @@ test_rule="Test runs are SCOPED to the files your slice touches — NEVER a repo
 
 stop_rule="The lane is done ONLY when the PR is open, every /code-review finding is addressed + pushed, and CI is green on the final sha. Then run \`~/.claude/scripts/lane-done.sh\` as your final tool call — it marks the lane DONE and flashes the tmux window green (it refuses a red head). CI red on the final sha for a cause outside your diff, after one honest attempt → \`lane-pause.sh review 'PR #<N>: <the red check> — <why it is not the diff>'\` and stop; do NOT claim done. Genuine blocker (ambiguity not in the brief/plan, repeated test failure same root cause, missing credential) → stop and report."
 
-if [[ "${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}" == *claude* ]]; then
+if is_claude_launcher "${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}"; then
   harness_rule="Cross-layer slice or layer-specialist work? Dispatch the matching subagent (backend / frontend / infra / general-purpose / Explore) via the Agent tool with a WRITTEN prompt — never subagent_type fork (it inherits your whole context) and never a Workflow — do not impersonate it inline — and inline shared setup VALUES (tokens, env, IDs) into the agent prompt so siblings never re-derive them. An Agent result of [Request interrupted by user for tool use] means the subagent was killed, not that it declined: git status, read what landed on disk, continue; anything poll-shaped is ONE timeout/until Bash loop, never repeated calls. Read economy: grep first, Read with offset/limit; after an Edit the result is already in context — never full-file re-read, especially test files between tdd cycles. Past ~240K context (a non-blocking nudge fires at 260K/320K/380K): if implementation is shipped and only the review loop remains, do NOT hand off — finish the loop (one poll + one feedback pass) and lane-done.sh. Otherwise wrap the in-flight slice, commit, run /handoff, then run ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call and stop — the lane runner respawns a fresh session that /resumes the doc and continues the brief, including a pending review loop. Do not compact."
   resume_template="Autonomous mode, resumed after a context handoff ({N}/{MAX}). Run /resume with the handoff doc at {DOC} — it carries the lane state; re-read the brief it points to before acting. Continue the work end-to-end, including any pending review loop. Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests run as one plain foreground Bash command — never run_in_background, never piped into \`tail\`. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. A rebase that replays cleanly with no new code of yours since the last green check needs no local re-verify — push; CI's pr-checks re-runs the same type-check on every push. PR not open yet → after the final slice: ${simplify_rule} Then run /ship-pr. ${review_rule} ${stop_rule} If context forces another handoff: /handoff, then ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call."
 else

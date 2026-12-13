@@ -46,6 +46,8 @@ assert_contains "WT_AGENT=pye launches pi on glm-5p3" "$out" "agent:    pi --mod
 assert_contains "WT_AGENT=pye lane follows the shared lane protocol" "$out" "~/.claude/docs/lane-protocol.md"
 out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye WT_PI_MODEL=other/model "$WT" my-feature)
 assert_contains "WT_PI_MODEL overrides the pye model" "$out" "agent:    pi --model other/model"
+out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye WT_PI_MODEL=anthropic/claude-x WT_ULTRACODE=1 "$WT" my-feature)
+assert_contains "a claude-named model does not make a pye lane a claude lane" "$out" "agent:    pi --model anthropic/claude-x"
 out=$(cd "$repo" && env -u WT_AGENT -u WT_AGENT_CMD WT_CLAUDE=claude-lane "$WT" my-feature)
 assert_contains "plain wt still launches claude-lane" "$out" "agent:    claude-lane"
 
