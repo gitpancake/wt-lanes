@@ -30,7 +30,7 @@ if [[ -n "$origin_url" && "$origin_url" != *github.com* ]]; then
     || refuse "the branch has no upstream; push it first"
   [[ "$(git -C "$dir" rev-parse HEAD)" == "$(git -C "$dir" rev-parse "$upstream")" ]] \
     || refuse "HEAD is not pushed to $upstream"
-  printf 'lane-done: skipped the PR checks — origin is not a GitHub remote (no GitHub remote); branch is pushed and the tree is clean\n'
+  printf 'lane-done: skipped the PR checks because there is no GitHub remote; the branch is pushed and the tree is clean\n'
 else
   checks=$(cd "$dir" && gh pr checks 2>&1)
   checks_rc=$?
