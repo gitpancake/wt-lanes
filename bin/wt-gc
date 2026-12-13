@@ -50,8 +50,6 @@ NOTIFY_FILE="${LOG_DIR}/wt-gc-notify.log"
 LOG_MAX_BYTES="${WT_GC_LOG_MAX_BYTES:-262144}"
 NOTIFY_REPEAT_SECS=86400
 mkdir -p "$LOG_DIR"
-rotate_log "$LOG_FILE" "$LOG_MAX_BYTES"
-rotate_log "$NOTIFY_FILE" "$LOG_MAX_BYTES"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -66,6 +64,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+(( DRY_RUN )) || rotate_log "$LOG_FILE" "$LOG_MAX_BYTES"
+(( DRY_RUN )) || rotate_log "$NOTIFY_FILE" "$LOG_MAX_BYTES"
 THRESHOLD_SECS=$(( THRESHOLD_HOURS * 3600 ))
 NOTIFY_SECS=$(( NOTIFY_DIRTY_HOURS * 3600 ))
 NOW=$(date +%s)
@@ -190,7 +190,7 @@ clear_husk() {
     return 0
   fi
   rm -rf "${wt%/}"
-  log_lane "$lane" "REMOVED husk $lane (not a git worktree, only .claude/ state)"
+  log "REMOVED husk $lane (not a git worktree, only .claude/ state)"
 }
 
 while read -r -u 3 lane_dir; do
@@ -300,7 +300,7 @@ while read -r -u 3 lane_dir; do
   # (only wt-scratch files like agent-state are present). git itself still
   # refuses without --force when ANY untracked file exists.
   if git -C "$main_repo" worktree remove --force "$wt" 2>>"$LOG_FILE"; then
-    log_lane "$lane" "REMOVED $lane (age ${age_h}h, branch ${branch:-?} preserved)"
+    log "REMOVED $lane (age ${age_h}h, branch ${branch:-?} preserved)"
     removed=$((removed + 1))
   else
     log "FAIL $lane — git worktree remove failed (see log)"
