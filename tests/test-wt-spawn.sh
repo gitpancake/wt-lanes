@@ -229,4 +229,46 @@ git -C "$dag_repo" branch -f feature/team-7 feature/team-7-s1
 out=$(resolve_dag)
 assert_contains "slice whose commits are in the feature ref is merged" "$out" "merged={ s1 }"
 
+mkdir -p "$TICKETS_DIR/claude-parity/parity-epic" "$TICKETS_DIR/other/other-epic"
+touch "$TICKETS_DIR/claude-parity/parity-epic/_epic.md" "$TICKETS_DIR/other/other-epic/_epic.md"
+printf -- '---\ntitle: Share sources\n---\nbody\n' > "$TICKETS_DIR/claude-parity/parity-epic/02-share-sources.md"
+printf -- '---\ntitle: Share sources too\n---\nbody\n' > "$TICKETS_DIR/other/other-epic/05-share-sources.md"
+out=$(cd "$repo" && "$WT" 02-share-sources)
+assert_contains "epic child branch drops the NN- prefix" "$out" "branch:   feature/share-sources"
+assert_contains "epic child worktree keeps the NN- prefix" "$out" "$repo/.claude/worktrees/02-share-sources"
+assert_contains "epic child slug keeps the NN- prefix" "$out" "slug:     02-share-sources"
+
+git -C "$repo" worktree add -q -b feature/share-sources "$repo/.claude/worktrees/02-share-sources"
+out=$(cd "$repo" && "$WT" 05-share-sources 2>&1); rc=$?
+assert_rc "second epic child with the same name -> refused" $rc 1
+assert_contains "collision names the branch" "$out" "feature/share-sources"
+assert_contains "collision names the existing lane" "$out" "02-share-sources"
+assert_contains "collision names the new lane" "$out" "05-share-sources"
+out=$(cd "$repo" && "$WT" 02-share-sources 2>&1); rc=$?
+assert_rc "same child again reuses its own worktree" $rc 0
+
+out=$(cd "$repo" && "$WT" oauth-2-migration)
+assert_contains "slug with inner digits keeps its branch" "$out" "branch:   feature/oauth-2-migration"
+
+printf -- '---\ntitle: Roadmap\n---\nbody\n' > "$TICKETS_DIR/area/10-year-roadmap.md"
+out=$(cd "$repo" && "$WT" 10-year-roadmap)
+assert_contains "a standalone brief keeps its digits in the branch" "$out" "branch:   feature/10-year-roadmap"
+
+git -C "$repo" worktree add -q -b feature/elsewhere-lane "$TEST_TMP/elsewhere"
+out=$(cd "$repo" && "$WT" elsewhere-lane 2>&1); rc=$?
+assert_rc "branch checked out outside the lane dir is reused, not refused" $rc 0
+
+printf -- '---\ntitle: Unique\n---\nbody\n' > "$TICKETS_DIR/claude-parity/parity-epic/07-unique-child.md"
+out=$(cd "$repo" && "$WT" unique-child)
+assert_contains "bare child name -> prefixed slug, so one lane per child" "$out" "slug:     07-unique-child"
+assert_contains "bare child name -> unprefixed branch" "$out" "branch:   feature/unique-child"
+
+out=$(cd "$repo" && "$WT" share-sources 2>&1); rc=$?
+assert_rc "ambiguous epic child name aborts the spawn" $rc 1
+
+out=$(cd "$repo" && "$WT" --print-brief share-sources 2>&1); rc=$?
+assert_rc "ambiguous epic child name -> miss" $rc 1
+assert_contains "ambiguity lists both briefs" "$out" "02-share-sources.md"
+assert_contains "ambiguity lists the second brief" "$out" "05-share-sources.md"
+
 finish

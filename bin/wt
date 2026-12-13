@@ -154,7 +154,18 @@ find_ticket_by_linear() {
 
 # Find a brief file named <slug>.md (also matches an id-shaped <ID>.md filename).
 find_ticket_file() {
-  find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1
+  local f children
+  f=$(find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1)
+  if [[ -z "$f" ]]; then
+    children=$(find "$TICKETS_DIR" -name "[0-9][0-9]-$1.md" -type f 2>/dev/null)
+    if [[ $(printf '%s\n' "$children" | grep -c .) -gt 1 ]]; then
+      echo "wt: '$1' is ambiguous — several epic children share it:" >&2
+      printf '%s\n' "$children" | sed 's/^/  /' >&2
+      return 2
+    fi
+    f="$children"
+  fi
+  printf '%s' "$f"
 }
 
 # Find an epic directory named <slug> that contains an _epic.md.
@@ -184,7 +195,7 @@ resolve_brief() {
     fi
   fi
 
-  f=$(find_ticket_file "$cand")
+  f=$(find_ticket_file "$cand") || exit 1
   if [[ -n "$f" ]]; then
     ticket_file=$(follow_tombstone "$f")
     [[ "$(basename "$ticket_file")" == "_epic.md" ]] && is_epic=1
@@ -230,6 +241,7 @@ ticket_file=""
 plan_slug=""
 is_epic=0
 
+[[ "$mode" == "print-brief" ]] && raw="${raw##*/}"
 raw_lower=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
 
 if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
@@ -268,6 +280,7 @@ else
   plan_slug="$slug"
   resolve_brief "$slug" || true
   [[ -n "$ticket_file" && "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
+  [[ -n "$ticket_file" && "$is_epic" != "1" && -f "$(dirname "$ticket_file")/_epic.md" ]] && slug=$(basename "$ticket_file" .md)
 fi
 
 # --print-brief: resolve only, print the brief path, exit. /pickup calls this so
@@ -490,6 +503,11 @@ spawn_lane() {
   local live_pid
   if [[ -n "$existing_wt" ]] && live_pid=$(live_claude_pid "$existing_wt"); then
     echo "wt: branch '$s_branch' has a live agent (pid $live_pid) at $existing_wt — not starting a second one. Start a parallel lane with: wt ${s_slug}-round-2" >&2
+    return 1
+  fi
+
+  if [[ -z "${branch_override:-}" && "$(dirname "${existing_wt:-/}")" == */.claude/worktrees && "$(basename "$existing_wt")" != "$(basename "$s_wt")" ]]; then
+    echo "wt: branch '$s_branch' is already checked out at $existing_wt — lane '$s_slug' would collide with '$(basename "$existing_wt")' on the same branch. Rename one brief, or pass --branch <name> to choose a branch." >&2
     return 1
   fi
 
@@ -724,7 +742,9 @@ fi
 
 if [[ "$mode" == "single" ]]; then
   wt_path="$wt_dir/$slug"
-  branch="${branch_override:-${type_prefix}/${slug}}"
+  branch_slug="$slug"
+  [[ -n "$ticket_file" && -f "$(dirname "$ticket_file")/_epic.md" ]] && branch_slug="${slug#[0-9][0-9]-}"
+  branch="${branch_override:-${type_prefix}/${branch_slug}}"
 
   initial=""
   if [[ -n "$ticket_file" ]]; then
