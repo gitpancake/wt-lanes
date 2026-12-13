@@ -24,6 +24,7 @@ unlink_if_ours "$HOME/.claude/agent-state-vocab.md"
 unlink_if_ours "$HOME/.claude/state-codes.sh"
 unlink_if_ours "$HOME/.claude/lane-windows.sh"
 unlink_if_ours "$HOME/.claude/lane-dirs.sh"
+unlink_if_ours "$HOME/.claude/log-rotate.sh"
 unlink_if_ours "$HOME/.tmux/agent-board.sh"
 unlink_if_ours "$HOME/.tmux/lane-menu.sh"
 

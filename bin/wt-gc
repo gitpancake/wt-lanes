@@ -32,6 +32,7 @@ set -u
 set -o pipefail
 
 source "$HOME/.claude/lane-dirs.sh"
+source "$HOME/.claude/log-rotate.sh" 2>/dev/null || rotate_log() { :; }
 
 # Roots whose repos get `git worktree prune`. Lanes themselves come from
 # list_lane_folders, which reads the same WT_ROOTS and default.
@@ -46,6 +47,8 @@ NOTIFY_DIRTY_HOURS=120
 LOG_DIR="${WT_GC_LOG_DIR:-${HOME}/.claude/logs}"
 LOG_FILE="${LOG_DIR}/wt-gc.log"
 NOTIFY_FILE="${LOG_DIR}/wt-gc-notify.log"
+LOG_MAX_BYTES="${WT_GC_LOG_MAX_BYTES:-262144}"
+NOTIFY_REPEAT_SECS=86400
 mkdir -p "$LOG_DIR"
 
 while [[ $# -gt 0 ]]; do
@@ -61,21 +64,59 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+(( DRY_RUN )) || rotate_log "$LOG_FILE" "$LOG_MAX_BYTES"
+(( DRY_RUN )) || rotate_log "$NOTIFY_FILE" "$LOG_MAX_BYTES"
 THRESHOLD_SECS=$(( THRESHOLD_HOURS * 3600 ))
 NOTIFY_SECS=$(( NOTIFY_DIRTY_HOURS * 3600 ))
 NOW=$(date +%s)
 
+LAST_LOGGED="$LOG_DIR/wt-gc-last.tsv"
+[[ -f "$LOG_FILE" ]] || rm -f "$LAST_LOGGED"
+
+is_new_lane_line() {
+  local lane="$1" text="$2" max_age_secs="$3" key last_text last_at
+  key=$(sed -E 's/age [0-9]+h//g' <<< "$text")
+  IFS=$'\t' read -r last_text last_at < <(awk -F'\t' -v lane="$lane" '$1 == lane { print $2 "\t" $3 }' "$LAST_LOGGED" 2>/dev/null) || true
+  local is_repeat=0 is_expired=0
+  [[ "${last_text:-}" == "$key" ]] && is_repeat=1
+  (( max_age_secs > 0 && NOW - ${last_at:-0} >= max_age_secs )) && is_expired=1
+  (( is_repeat && ! is_expired )) && return 1
+  remember_lane_line "$lane" "$key"
+}
+
+remember_lane_line() {
+  local lane="$1" key="$2" scratch="$LAST_LOGGED.$$"
+  (( DRY_RUN )) && return 0
+  { awk -F'\t' -v lane="$lane" '$1 != lane' "$LAST_LOGGED" 2>/dev/null; printf '%s\t%s\t%s\n' "$lane" "$key" "$NOW"; } > "$scratch"
+  mv -f "$scratch" "$LAST_LOGGED"
+}
+
+stamp() { printf '[%s] %s' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
 log() {
-  local line="[$(date '+%Y-%m-%d %H:%M:%S')] $*"
+  local line
+  line=$(stamp "$*")
   printf '%s\n' "$line" >> "$LOG_FILE"
   (( QUIET )) || printf '%s\n' "$line"
 }
 
+log_lane() {
+  local lane="$1" line
+  shift
+  line=$(stamp "$*")
+  (( QUIET )) || printf '%s\n' "$line"
+  is_new_lane_line "$lane" "$*" 0 && printf '%s\n' "$line" >> "$LOG_FILE"
+  return 0
+}
+
 notify() {
-  local line="[$(date '+%Y-%m-%d %H:%M:%S')] $*"
+  local lane="$1" line
+  shift
+  line=$(stamp "$*")
+  (( QUIET )) || printf '%s\n' "$line"
+  is_new_lane_line "$lane" "$*" "$NOTIFY_REPEAT_SECS" || return 0
   printf '%s\n' "$line" >> "$NOTIFY_FILE"
   printf '%s\n' "$line" >> "$LOG_FILE"
-  (( QUIET )) || printf '%s\n' "$line"
 }
 
 # Cross-platform mtime (macOS stat -f vs Linux stat -c).
@@ -130,18 +171,18 @@ clear_husk() {
   local wt="$1" lane live_pid entry
   lane=$(basename "${wt%/}")
   if live_pid=$(lane_live_claude_pid "$wt"); then
-    log "SKIP $lane — live claude session (pid $live_pid, husk)"
+    log_lane "$lane" "SKIP $lane — live claude session (pid $live_pid, husk)"
     return 1
   fi
   entry=$(find "${wt%/}" -mindepth 1 -maxdepth 1 ! -name .claude -print -quit)
   if [[ -n "$entry" ]]; then
-    log "SKIP $lane — not a worktree but holds files outside .claude/ ($(basename "$entry"))"
+    log_lane "$lane" "SKIP $lane — not a worktree but holds files outside .claude/ ($(basename "$entry"))"
     return 1
   fi
   local state_file="$wt.claude/agent-state" stamp
   stamp=$(_stat_mtime "$state_file") || stamp=$(_stat_mtime "$wt.claude") || stamp=$(_stat_mtime "${wt%/}")
   if (( NOW - ${stamp:-$NOW} < THRESHOLD_SECS )); then
-    log "SKIP $lane — husk younger than ${THRESHOLD_HOURS}h"
+    log_lane "$lane" "SKIP $lane — husk younger than ${THRESHOLD_HOURS}h"
     return 1
   fi
   if (( DRY_RUN )); then
@@ -189,7 +230,7 @@ while read -r -u 3 lane_dir; do
   # Safety 0: live session — never reap under a running claude, even with
   # --force (kill the session first if you really want the lane gone).
   if live_pid=$(lane_live_claude_pid "$wt"); then
-    log "SKIP $lane — live claude session (pid $live_pid, age ${age_h}h, pr_merged=${pr_merged})"
+    log_lane "$lane" "SKIP $lane — live claude session (pid $live_pid, age ${age_h}h, pr_merged=${pr_merged})"
     skipped=$((skipped + 1))
     continue
   fi
@@ -206,10 +247,10 @@ while read -r -u 3 lane_dir; do
       | grep -Ev "^\?\? (\.claude/|\.env\.local\.port\$${linked_deps})" || true)
     if [[ -n "$dirty" ]]; then
       if (( age >= NOTIFY_SECS )); then
-        notify "NOTIFY $lane — dirty + age ${age_h}h ≥ ${NOTIFY_DIRTY_HOURS}h (branch=${branch:-?}, pr_merged=${pr_merged}) — review manually"
+        notify "$lane" "NOTIFY $lane — dirty + age ${age_h}h ≥ ${NOTIFY_DIRTY_HOURS}h (branch=${branch:-?}, pr_merged=${pr_merged}) — review manually"
         notified=$((notified + 1))
       else
-        log "SKIP $lane — uncommitted changes (age ${age_h}h)"
+        log_lane "$lane" "SKIP $lane — uncommitted changes (age ${age_h}h)"
       fi
       skipped=$((skipped + 1))
       continue
@@ -220,7 +261,7 @@ while read -r -u 3 lane_dir; do
     if [[ -n "$upstream" ]]; then
       unpushed=$(git -C "$wt" rev-list "${upstream}..HEAD" --count 2>/dev/null || echo "0")
       if [[ "$unpushed" != "0" ]]; then
-        log "SKIP $lane — $unpushed unpushed commit(s) on $branch (age ${age_h}h)"
+        log_lane "$lane" "SKIP $lane — $unpushed unpushed commit(s) on $branch (age ${age_h}h)"
         skipped=$((skipped + 1))
         continue
       fi
@@ -235,7 +276,7 @@ while read -r -u 3 lane_dir; do
         fi
       done
       if [[ -z "$merged_into" ]] && (( ! pr_merged )); then
-        log "SKIP $lane — no upstream and not merged to main/master (age ${age_h}h)"
+        log_lane "$lane" "SKIP $lane — no upstream and not merged to main/master (age ${age_h}h)"
         skipped=$((skipped + 1))
         continue
       fi
@@ -250,7 +291,7 @@ while read -r -u 3 lane_dir; do
   fi
 
   if [[ -z "$main_repo" || ! -d "$main_repo" ]]; then
-    log "SKIP $lane — could not resolve main repo path"
+    log_lane "$lane" "SKIP $lane — could not resolve main repo path"
     skipped=$((skipped + 1))
     continue
   fi

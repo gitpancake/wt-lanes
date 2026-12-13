@@ -46,6 +46,8 @@ ORPHAN_AGE="${LANE_SWEEP_ORPHAN_AGE:-60}"
 
 LOG_FILE="${LANE_SWEEP_LOG_DIR:-$HOME/.claude/logs}/lane-sweeper.log"
 mkdir -p "$(dirname "$LOG_FILE")"
+source "$HOME/.claude/log-rotate.sh" 2>/dev/null || rotate_log() { :; }
+rotate_log "$LOG_FILE" "${LANE_SWEEP_LOG_MAX_BYTES:-262144}"
 
 log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"

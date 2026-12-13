@@ -164,4 +164,38 @@ assert_contains "husk with outside file reported" "$out" "SKIP husk-extra — no
 assert_dir "young husk kept" "$lanes/husk-young"
 kill "$husk_pid" 2>/dev/null || true
 
+count_lines() { grep -c -- "$2" "$1" || true; }
+export WT_GC_LOG_DIR="$TEST_TMP/quiet-logs"
+log_file="$WT_GC_LOG_DIR/wt-gc.log"
+notify_file="$WT_GC_LOG_DIR/wt-gc-notify.log"
+
+mk_lane quiet-dirty feature/quiet-dirty
+echo "real user work" > "$lanes/quiet-dirty/wip.txt"
+age_lane_24h quiet-dirty
+mk_lane quiet-ancient feature/quiet-ancient
+echo "real user work" > "$lanes/quiet-ancient/wip.txt"
+age_lane quiet-ancient
+
+WT_ROOTS="$root" "$GC" --quiet
+WT_ROOTS="$root" "$GC" --quiet
+assert_eq "unchanged dirty lane logs one SKIP" "$(count_lines "$log_file" 'SKIP quiet-dirty')" "1"
+assert_eq "unchanged ancient dirty lane notifies once" "$(count_lines "$notify_file" 'NOTIFY quiet-ancient')" "1"
+assert_eq "DONE logs every run" "$(count_lines "$log_file" 'DONE')" "2"
+
+rm "$lanes/quiet-dirty/wip.txt"
+WT_ROOTS="$root" "$GC" --quiet
+assert_eq "changed lane logs the new line" "$(count_lines "$log_file" 'REMOVED quiet-dirty')" "1"
+
+mk_lane quiet-dry feature/quiet-dry
+echo "real user work" > "$lanes/quiet-dry/wip.txt"
+age_lane_24h quiet-dry
+WT_ROOTS="$root" "$GC" --quiet --dry-run
+skips_after_dry_run=$(count_lines "$log_file" 'SKIP quiet-dry')
+WT_ROOTS="$root" "$GC" --quiet
+assert_eq "dry run does not hide the first real SKIP" "$(count_lines "$log_file" 'SKIP quiet-dry')" "$(( skips_after_dry_run + 1 ))"
+
+WT_GC_LOG_MAX_BYTES=100 WT_ROOTS="$root" "$GC" --quiet
+[[ -f "$log_file.1" ]] && pass "oversize log moved to .1" || fail "oversize log moved to .1" "no $log_file.1"
+[[ -f "$notify_file.1" ]] && pass "oversize notify log moved to .1" || fail "oversize notify log moved to .1" "no $notify_file.1"
+
 finish
