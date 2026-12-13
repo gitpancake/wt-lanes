@@ -127,9 +127,8 @@ considered=0
 shopt -s nullglob 2>/dev/null || true
 
 clear_husk() {
-  local wt="$1" lane entry
+  local wt="$1" lane live_pid entry
   lane=$(basename "${wt%/}")
-  local live_pid
   if live_pid=$(lane_live_claude_pid "$wt"); then
     log "SKIP $lane — live claude session (pid $live_pid, husk)"
     return 1
