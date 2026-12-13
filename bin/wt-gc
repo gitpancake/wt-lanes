@@ -79,8 +79,10 @@ is_new_lane_line() {
   local lane="$1" text="$2" max_age_secs="$3" key last_text last_at
   key=$(sed -E 's/age [0-9]+h//g' <<< "$text")
   IFS=$'\t' read -r last_text last_at < <(awk -F'\t' -v lane="$lane" '$1 == lane { print $2 "\t" $3 }' "$LAST_LOGGED" 2>/dev/null) || true
-  [[ "${last_text:-}" == "$key" ]] || { remember_lane_line "$lane" "$key"; return 0; }
-  (( max_age_secs > 0 && NOW - last_at >= max_age_secs )) || return 1
+  local is_repeat=0 is_expired=0
+  [[ "${last_text:-}" == "$key" ]] && is_repeat=1
+  (( max_age_secs > 0 && NOW - ${last_at:-0} >= max_age_secs )) && is_expired=1
+  (( is_repeat && ! is_expired )) && return 1
   remember_lane_line "$lane" "$key"
 }
 
