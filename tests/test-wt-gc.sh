@@ -69,7 +69,17 @@ live_pid=$!
 echo "$live_pid" > "$lanes/old-live/.claude/agent-pid"
 touch -t 202001010000 "$lanes/old-live/.claude/agent-state"
 
+mk_lane old-pi feature/old-pi
+age_lane old-pi
+mkdir -p "$TEST_TMP/pibin"
+ln -s "$(command -v sleep)" "$TEST_TMP/pibin/pi"
+"$TEST_TMP/pibin/pi" 300 &
+pi_pid=$!
+echo "$pi_pid" > "$lanes/old-pi/.claude/agent-pid"
+touch -t 202001010000 "$lanes/old-pi/.claude/agent-state"
+
 out=$(WT_ROOTS="$root" "$GC" --dry-run)
+assert_contains "pi session lane skipped" "$out" "SKIP old-pi — live claude session (pid $pi_pid"
 assert_contains "dry-run reports the reapable lane" "$out" "DRY-RUN would remove old-clean"
 assert_dir "dry-run removes nothing" "$lanes/old-clean"
 
@@ -90,6 +100,7 @@ assert_contains "live-session skip logged" "$out" "SKIP old-live — live claude
 out=$(WT_ROOTS="$root" "$GC" --force)
 assert_dir "live-session lane survives --force" "$lanes/old-live"
 
+kill "$pi_pid" 2>/dev/null; wait "$pi_pid" 2>/dev/null
 kill "$live_pid" 2>/dev/null; wait "$live_pid" 2>/dev/null
 out=$(WT_ROOTS="$root" "$GC")
 assert_no_dir "dead pid -> lane reaped normally" "$lanes/old-live"

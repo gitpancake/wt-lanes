@@ -95,7 +95,7 @@ branch_pr_merged() {
 
 # Live claude session attached to the lane? Hooks refresh .claude/agent-pid
 # (parent claude pid) and .claude/sessions/<pid> on every tool call. A pid is
-# only trusted when the process is alive AND its comm matches *claude* —
+# only trusted when the process is alive AND its comm is claude or pi —
 # guards against pid reuse after a crash. Prints the live pid on success.
 lane_live_claude_pid() {
   local wt="$1" f pid comm
@@ -110,9 +110,9 @@ lane_live_claude_pid() {
     [[ -n "$pid" && "$pid" != *[!0-9]* ]] || continue
     kill -0 "$pid" 2>/dev/null || continue
     comm=$(ps -o comm= -p "$pid" 2>/dev/null)
-    [[ "$comm" == *claude* ]] || continue
-    printf '%s' "$pid"
-    return 0
+    case "$comm" in
+      *claude*|pi|*/pi) printf '%s' "$pid"; return 0 ;;
+    esac
   done
   return 1
 }
