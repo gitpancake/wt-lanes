@@ -124,4 +124,16 @@ assert_no_dir "no upstream + merged PR -> reaped" "$lanes/squashed"
 assert_dir "no upstream + no merged PR -> kept" "$lanes/unmerged-noup"
 assert_contains "no-upstream skip logged" "$out" "SKIP unmerged-noup — no upstream and not merged"
 
+dot_home="$TEST_TMP/dothome"
+dot_repo="$dot_home/.dotrepo"
+mkdir -p "$dot_home/.claude"
+cp "$REPO_DIR/share/lane-dirs.sh" "$dot_home/.claude/lane-dirs.sh"
+git clone -q "$origin" "$dot_repo" 2>/dev/null
+git -C "$dot_repo" worktree add -q "$dot_repo/.claude/worktrees/dot-lane" -b feature/dot-lane
+mkdir -p "$dot_repo/.claude/worktrees/dot-lane/.claude"
+echo IDLE > "$dot_repo/.claude/worktrees/dot-lane/.claude/agent-state"
+touch -t 202001010000 "$dot_repo/.claude/worktrees/dot-lane/.claude/agent-state"
+out=$(HOME="$dot_home" WT_ROOTS="" "$GC" --dry-run)
+assert_contains "dot-folder repo lane considered with default roots" "$out" "DRY-RUN would remove dot-lane"
+
 finish

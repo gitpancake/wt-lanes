@@ -31,9 +31,11 @@
 set -u
 set -o pipefail
 
-# Roots scanned for worktrees. Colon-separated dirs, PATH-style.
-# Shared convention with agent-board — override both via WT_ROOTS.
-IFS=':' read -r -a ROOTS <<< "${WT_ROOTS:-$HOME/Documents/code}"
+source "$HOME/.claude/lane-dirs.sh"
+
+# Roots whose repos get `git worktree prune`. Lanes themselves come from
+# list_lane_dirs, which reads the same WT_ROOTS and default.
+IFS=':' read -r -a ROOTS <<< "${WT_ROOTS:-$HOME/Documents/code:$HOME}"
 THRESHOLD_HOURS=10
 DRY_RUN=0
 FORCE=0
@@ -124,122 +126,119 @@ considered=0
 
 shopt -s nullglob 2>/dev/null || true
 
-for root in "${ROOTS[@]}"; do
-  [[ -d "$root" ]] || continue
-  for wt in "$root"/*/.claude/worktrees/*/; do
-    [[ -d "$wt" ]] || continue
-    state_file="$wt.claude/agent-state"
-    [[ -f "$state_file" ]] || continue
+while read -r -u 3 lane_dir; do
+  wt="$lane_dir/"
+  state_file="$wt.claude/agent-state"
+  [[ -f "$state_file" ]] || continue
 
-    considered=$((considered + 1))
-    lane=$(basename "${wt%/}")
-    # git-common-dir returns the .git dir of the main checkout; its parent is
-    # the main worktree path we hand to `git worktree remove`.
-    common_dir=$(cd "$wt" && git rev-parse --git-common-dir 2>/dev/null || true)
-    main_repo=${common_dir:+$(dirname "$common_dir")}
+  considered=$((considered + 1))
+  lane=$(basename "${wt%/}")
+  # git-common-dir returns the .git dir of the main checkout; its parent is
+  # the main worktree path we hand to `git worktree remove`.
+  common_dir=$(cd "$wt" && git rev-parse --git-common-dir 2>/dev/null || true)
+  main_repo=${common_dir:+$(dirname "$common_dir")}
 
-    state_mtime=$(_stat_mtime "$state_file")
-    [[ -n "$state_mtime" ]] || state_mtime=$NOW
-    age=$(( NOW - state_mtime ))
-    age_h=$(( age / 3600 ))
+  state_mtime=$(_stat_mtime "$state_file")
+  [[ -n "$state_mtime" ]] || state_mtime=$NOW
+  age=$(( NOW - state_mtime ))
+  age_h=$(( age / 3600 ))
 
-    # Resolve branch once; needed for both reap-merged gate and safety check #2.
-    branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+  # Resolve branch once; needed for both reap-merged gate and safety check #2.
+  branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 
-    # Gate: either mtime threshold OR (--reap-merged AND PR is MERGED).
-    pr_merged=0
-    if (( REAP_MERGED )) && branch_pr_merged "$wt" "$branch"; then
-      pr_merged=1
-    fi
-    if (( age < THRESHOLD_SECS )) && (( ! pr_merged )); then
-      continue
-    fi
+  # Gate: either mtime threshold OR (--reap-merged AND PR is MERGED).
+  pr_merged=0
+  if (( REAP_MERGED )) && branch_pr_merged "$wt" "$branch"; then
+    pr_merged=1
+  fi
+  if (( age < THRESHOLD_SECS )) && (( ! pr_merged )); then
+    continue
+  fi
 
-    # Safety 0: live session — never reap under a running claude, even with
-    # --force (kill the session first if you really want the lane gone).
-    if live_pid=$(lane_live_claude_pid "$wt"); then
-      log "SKIP $lane — live claude session (pid $live_pid, age ${age_h}h, pr_merged=${pr_merged})"
+  # Safety 0: live session — never reap under a running claude, even with
+  # --force (kill the session first if you really want the lane gone).
+  if live_pid=$(lane_live_claude_pid "$wt"); then
+    log "SKIP $lane — live claude session (pid $live_pid, age ${age_h}h, pr_merged=${pr_merged})"
+    skipped=$((skipped + 1))
+    continue
+  fi
+
+  if (( ! FORCE )); then
+    # Safety 1: working tree clean. Ignore untracked paths under .claude/
+    # — that's where ALL wt/hook scratch lives (agent-state, agent-pid,
+    # tmux-window, parent-cwd, ctx-cache, settings.local.json, precheck
+    # logs), and git collapses the whole dir to '?? .claude/' anyway —
+    # plus .env.local.port. Modified TRACKED files still count as dirty.
+    linked_deps=""
+    [[ -L "$wt/node_modules" ]] && linked_deps='|node_modules$'
+    dirty=$(git -C "$wt" status --porcelain 2>/dev/null \
+      | grep -Ev "^\?\? (\.claude/|\.env\.local\.port\$${linked_deps})" || true)
+    if [[ -n "$dirty" ]]; then
+      if (( age >= NOTIFY_SECS )); then
+        notify "NOTIFY $lane — dirty + age ${age_h}h ≥ ${NOTIFY_DIRTY_HOURS}h (branch=${branch:-?}, pr_merged=${pr_merged}) — review manually"
+        notified=$((notified + 1))
+      else
+        log "SKIP $lane — uncommitted changes (age ${age_h}h)"
+      fi
       skipped=$((skipped + 1))
       continue
     fi
 
-    if (( ! FORCE )); then
-      # Safety 1: working tree clean. Ignore untracked paths under .claude/
-      # — that's where ALL wt/hook scratch lives (agent-state, agent-pid,
-      # tmux-window, parent-cwd, ctx-cache, settings.local.json, precheck
-      # logs), and git collapses the whole dir to '?? .claude/' anyway —
-      # plus .env.local.port. Modified TRACKED files still count as dirty.
-      linked_deps=""
-      [[ -L "$wt/node_modules" ]] && linked_deps='|node_modules$'
-      dirty=$(git -C "$wt" status --porcelain 2>/dev/null \
-        | grep -Ev "^\?\? (\.claude/|\.env\.local\.port\$${linked_deps})" || true)
-      if [[ -n "$dirty" ]]; then
-        if (( age >= NOTIFY_SECS )); then
-          notify "NOTIFY $lane — dirty + age ${age_h}h ≥ ${NOTIFY_DIRTY_HOURS}h (branch=${branch:-?}, pr_merged=${pr_merged}) — review manually"
-          notified=$((notified + 1))
-        else
-          log "SKIP $lane — uncommitted changes (age ${age_h}h)"
-        fi
+    # Safety 2: no unpushed commits, OR branch already merged to main/master
+    upstream=$(git -C "$wt" rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null || echo "")
+    if [[ -n "$upstream" ]]; then
+      unpushed=$(git -C "$wt" rev-list "${upstream}..HEAD" --count 2>/dev/null || echo "0")
+      if [[ "$unpushed" != "0" ]]; then
+        log "SKIP $lane — $unpushed unpushed commit(s) on $branch (age ${age_h}h)"
         skipped=$((skipped + 1))
         continue
       fi
-
-      # Safety 2: no unpushed commits, OR branch already merged to main/master
-      upstream=$(git -C "$wt" rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null || echo "")
-      if [[ -n "$upstream" ]]; then
-        unpushed=$(git -C "$wt" rev-list "${upstream}..HEAD" --count 2>/dev/null || echo "0")
-        if [[ "$unpushed" != "0" ]]; then
-          log "SKIP $lane — $unpushed unpushed commit(s) on $branch (age ${age_h}h)"
-          skipped=$((skipped + 1))
-          continue
+    else
+      # No upstream. Only safe if branch is fully merged into main/master.
+      merged_into=""
+      for base in main master; do
+        if git -C "$wt" rev-parse --verify "origin/$base" >/dev/null 2>&1 \
+           && git -C "$wt" merge-base --is-ancestor HEAD "origin/$base" 2>/dev/null; then
+          merged_into="origin/$base"
+          break
         fi
-      else
-        # No upstream. Only safe if branch is fully merged into main/master.
-        merged_into=""
-        for base in main master; do
-          if git -C "$wt" rev-parse --verify "origin/$base" >/dev/null 2>&1 \
-             && git -C "$wt" merge-base --is-ancestor HEAD "origin/$base" 2>/dev/null; then
-            merged_into="origin/$base"
-            break
-          fi
-        done
-        if [[ -z "$merged_into" ]] && (( ! pr_merged )); then
-          log "SKIP $lane — no upstream and not merged to main/master (age ${age_h}h)"
-          skipped=$((skipped + 1))
-          continue
-        fi
+      done
+      if [[ -z "$merged_into" ]] && (( ! pr_merged )); then
+        log "SKIP $lane — no upstream and not merged to main/master (age ${age_h}h)"
+        skipped=$((skipped + 1))
+        continue
       fi
     fi
+  fi
 
-    # All checks passed (or --force). Remove the worktree.
-    if (( DRY_RUN )); then
-      log "DRY-RUN would remove $lane (age ${age_h}h, branch=${branch:-?})"
-      removed=$((removed + 1))
-      continue
-    fi
+  # All checks passed (or --force). Remove the worktree.
+  if (( DRY_RUN )); then
+    log "DRY-RUN would remove $lane (age ${age_h}h, branch=${branch:-?})"
+    removed=$((removed + 1))
+    continue
+  fi
 
-    if [[ -z "$main_repo" || ! -d "$main_repo" ]]; then
-      log "SKIP $lane — could not resolve main repo path"
-      skipped=$((skipped + 1))
-      continue
-    fi
+  if [[ -z "$main_repo" || ! -d "$main_repo" ]]; then
+    log "SKIP $lane — could not resolve main repo path"
+    skipped=$((skipped + 1))
+    continue
+  fi
 
-    # --force on the git command: our safety check already cleared the lane
-    # (only wt-scratch files like agent-state are present). git itself still
-    # refuses without --force when ANY untracked file exists.
-    if git -C "$main_repo" worktree remove --force "$wt" 2>>"$LOG_FILE"; then
-      log "REMOVED $lane (age ${age_h}h, branch ${branch:-?} preserved)"
-      removed=$((removed + 1))
-    else
-      log "FAIL $lane — git worktree remove failed (see log)"
-      skipped=$((skipped + 1))
-    fi
-  done
-done
+  # --force on the git command: our safety check already cleared the lane
+  # (only wt-scratch files like agent-state are present). git itself still
+  # refuses without --force when ANY untracked file exists.
+  if git -C "$main_repo" worktree remove --force "$wt" 2>>"$LOG_FILE"; then
+    log "REMOVED $lane (age ${age_h}h, branch ${branch:-?} preserved)"
+    removed=$((removed + 1))
+  else
+    log "FAIL $lane — git worktree remove failed (see log)"
+    skipped=$((skipped + 1))
+  fi
+done 3< <(list_lane_dirs)
 
 # Prune stale worktree admin entries (refs to dirs that no longer exist).
 for root in "${ROOTS[@]}"; do
-  for repo_dir in "$root"/*/; do
+  for repo_dir in "$root"/*/ "$root"/.[!.]*/; do
     [[ -d "$repo_dir/.git" ]] || continue
     git -C "$repo_dir" worktree prune 2>/dev/null || true
   done

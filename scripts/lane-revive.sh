@@ -19,6 +19,7 @@ set -u
 
 source "$HOME/.claude/lane-windows.sh"
 source "$HOME/.claude/agent-select.sh"
+source "$HOME/.claude/lane-dirs.sh"
 
 WT_BIN=$(command -v wt) || { printf 'lane-revive: wt not on PATH\n' >&2; exit 1; }
 [[ -L "$WT_BIN" ]] && WT_BIN=$(readlink "$WT_BIN")
@@ -99,14 +100,11 @@ revive_one() {
 }
 
 capped_lanes() {
-  local root d st
-  for root in $(printf '%s' "${WT_ROOTS:-$HOME/Documents/code}" | tr ':' ' '); do
-    for d in "$root"/*/.claude/worktrees/*/; do
-      [[ -d "$d" ]] || continue
-      st=$(lane_state "${d%/}")
-      case "$st" in *"respawn cap"*) printf '%s\n' "${d%/}" ;; esac
-    done
-  done
+  local d st
+  while read -r d; do
+    st=$(lane_state "$d")
+    case "$st" in *"respawn cap"*) printf '%s\n' "$d" ;; esac
+  done < <(list_lane_dirs)
 }
 
 case "${1:-}" in

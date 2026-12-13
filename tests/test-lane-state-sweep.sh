@@ -9,6 +9,7 @@ sweep_bin="$TEST_TMP/bin"
 lane="$TEST_TMP/code/proj/.claude/worktrees/lane"
 mkdir -p "$sweep_home/.claude" "$sweep_bin" "$lane/.claude"
 cp "$REPO_DIR/share/lane-windows.sh" "$sweep_home/.claude/lane-windows.sh"
+cp "$REPO_DIR/share/lane-dirs.sh" "$sweep_home/.claude/lane-dirs.sh"
 cp "$REPO_DIR/share/state-codes.sh" "$sweep_home/.claude/state-codes.sh"
 
 cat > "$sweep_bin/gh" <<STUB
