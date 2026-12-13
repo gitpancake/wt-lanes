@@ -258,6 +258,14 @@ git -C "$repo" worktree add -q -b feature/elsewhere-lane "$TEST_TMP/elsewhere"
 out=$(cd "$repo" && "$WT" elsewhere-lane 2>&1); rc=$?
 assert_rc "branch checked out outside the lane dir is reused, not refused" $rc 0
 
+printf -- '---\ntitle: Unique\n---\nbody\n' > "$TICKETS_DIR/claude-parity/parity-epic/07-unique-child.md"
+out=$(cd "$repo" && "$WT" unique-child)
+assert_contains "bare child name -> prefixed slug, so one lane per child" "$out" "slug:     07-unique-child"
+assert_contains "bare child name -> unprefixed branch" "$out" "branch:   feature/unique-child"
+
+out=$(cd "$repo" && "$WT" share-sources 2>&1); rc=$?
+assert_rc "ambiguous epic child name aborts the spawn" $rc 1
+
 out=$(cd "$repo" && "$WT" --print-brief share-sources 2>&1); rc=$?
 assert_rc "ambiguous epic child name -> miss" $rc 1
 assert_contains "ambiguity lists both briefs" "$out" "02-share-sources.md"

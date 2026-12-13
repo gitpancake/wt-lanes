@@ -160,8 +160,8 @@ find_ticket_file() {
     children=$(find "$TICKETS_DIR" -name "[0-9][0-9]-$1.md" -type f 2>/dev/null)
     if [[ $(printf '%s\n' "$children" | grep -c .) -gt 1 ]]; then
       echo "wt: '$1' is ambiguous — several epic children share it:" >&2
-      printf '  %s\n' $children >&2
-      return 0
+      printf '%s\n' "$children" | sed 's/^/  /' >&2
+      return 2
     fi
     f="$children"
   fi
@@ -195,7 +195,7 @@ resolve_brief() {
     fi
   fi
 
-  f=$(find_ticket_file "$cand")
+  f=$(find_ticket_file "$cand") || exit 1
   if [[ -n "$f" ]]; then
     ticket_file=$(follow_tombstone "$f")
     [[ "$(basename "$ticket_file")" == "_epic.md" ]] && is_epic=1
@@ -280,6 +280,7 @@ else
   plan_slug="$slug"
   resolve_brief "$slug" || true
   [[ -n "$ticket_file" && "$is_epic" == "1" ]] && slug=$(basename "$(dirname "$ticket_file")")
+  [[ -n "$ticket_file" && "$is_epic" != "1" && -f "$(dirname "$ticket_file")/_epic.md" ]] && slug=$(basename "$ticket_file" .md)
 fi
 
 # --print-brief: resolve only, print the brief path, exit. /pickup calls this so
