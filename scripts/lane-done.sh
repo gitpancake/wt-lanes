@@ -2,8 +2,8 @@
 # Mark the lane finished: agent-state → DONE, lane's tmux window flashes then
 # stays green. The lane agent runs this as its FINAL tool call, once the PR is
 # open, every /code-review finding is addressed + pushed, and CI is green on the
-# head sha; it refuses (exit 1, no state write) while `gh pr checks` is red or
-# pending. Safe outside tmux — the state write still happens.
+# head sha; it refuses (exit 1, no state write) while `gh pr checks` is red,
+# pending or has no PR. Safe outside tmux — the state write still happens.
 #
 # Window resolution: $TMUX_PANE (authoritative — the lane agent's own pane),
 # falling back to the .claude/tmux-window label wt stamped at spawn.
@@ -17,14 +17,25 @@ fi
 export CLAUDE_PROJECT_DIR
 dir="$CLAUDE_PROJECT_DIR"
 
-# Refuse a red or pending head. Without gh the gate cannot run, so it is
-# skipped rather than blocking an offline lane.
-if command -v gh >/dev/null 2>&1; then
+refuse() { printf 'lane-done: refusing — %s\n' "$1" >&2; exit 1; }
+
+command -v gh >/dev/null 2>&1 || refuse "gh is required to verify the PR head, and it is not on PATH"
+
+origin_url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+if [[ -n "$origin_url" && "$origin_url" != *github.com* ]]; then
+  [[ -z "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ]] \
+    || refuse "the working tree has uncommitted changes"
+  upstream=$(git -C "$dir" rev-parse --abbrev-ref '@{u}' 2>/dev/null) \
+    || refuse "the branch has no upstream; push it first"
+  [[ "$(git -C "$dir" rev-parse HEAD)" == "$(git -C "$dir" rev-parse "$upstream")" ]] \
+    || refuse "HEAD is not pushed to $upstream"
+  printf 'lane-done: skipped the PR checks because there is no GitHub remote; the branch is pushed and the tree is clean\n'
+else
   checks=$(cd "$dir" && gh pr checks 2>&1)
   checks_rc=$?
   if [[ $checks_rc -ne 0 && "$checks" != *"no checks reported"* ]]; then
-    printf 'lane-done: refusing — the PR head has a failed or pending check (or no PR):\n%s\n' "$checks" >&2
-    exit 1
+    refuse "the PR head has a failed or pending check (or no PR):
+$checks"
   fi
 fi
 
