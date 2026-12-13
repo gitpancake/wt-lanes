@@ -10,7 +10,8 @@ bin="$TEST_TMP/bin"
 mkdir -p "$home/.claude" "$bin"
 cp "$REPO_DIR/share/lane-windows.sh" "$home/.claude/lane-windows.sh"
 cp "$REPO_DIR/share/agent-select.sh" "$home/.claude/agent-select.sh"
-cp "$REPO_DIR/share/lane-dirs.sh" "$home/.claude/lane-dirs.sh"cp "$REPO_DIR/share/state-codes.sh" "$home/.claude/state-codes.sh"
+cp "$REPO_DIR/share/lane-dirs.sh" "$home/.claude/lane-dirs.sh"
+cp "$REPO_DIR/share/state-codes.sh" "$home/.claude/state-codes.sh"
 cat > "$bin/wt" <<'WT'
 #!/usr/bin/env bash
 # ---- lane kickoff prompt fragments ------------------------------------------
