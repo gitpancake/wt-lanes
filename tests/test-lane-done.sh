@@ -82,6 +82,29 @@ out=$(run_done); rc=$?
 assert_rc "https markdown image accepted" "$rc" 0
 rm -f "$wt/.claude/agent-state"
 
+set_body 'refuses `![alt](shot.png)` in prose
+```
+![alt](fenced.png)
+```'
+out=$(run_done); rc=$?
+assert_rc "image syntax in code accepted" "$rc" 0
+rm -f "$wt/.claude/agent-state"
+
+set_body '<IMG SRC=shot.png>'
+out=$(run_done); rc=$?
+assert_rc "uppercase unquoted img refused" "$rc" 1
+assert_contains "refusal quotes the unquoted src" "$out" "shot.png"
+
+set_body '<img
+  src="split.png">'
+out=$(run_done); rc=$?
+assert_rc "multi-line img tag refused" "$rc" 1
+
+set_body '![a](<https://github.com/user-attachments/assets/x>)'
+out=$(run_done); rc=$?
+assert_rc "angle-bracket https image accepted" "$rc" 0
+rm -f "$wt/.claude/agent-state"
+
 set_body 'no images here, see [a link](docs/readme.md)'
 out=$(run_done); rc=$?
 assert_rc "body without images accepted" "$rc" 0

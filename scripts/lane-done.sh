@@ -3,8 +3,7 @@
 # stays green. The lane agent runs this as its FINAL tool call, once the PR is
 # open, every /code-review finding is addressed + pushed, and CI is green on the
 # head sha; it refuses (exit 1, no state write) while `gh pr checks` is red,
-# pending or has no PR, or while the PR body holds a relative image reference
-# (an upload `gh pr edit --attach` left unwired). Safe outside tmux — the state write still happens.
+# pending or has no PR. Safe outside tmux — the state write still happens.
 #
 # Window resolution: $TMUX_PANE (authoritative — the lane agent's own pane),
 # falling back to the .claude/tmux-window label wt stamped at spawn.
@@ -22,14 +21,16 @@ refuse() { printf 'lane-done: refusing — %s\n' "$1" >&2; exit 1; }
 
 refuse_broken_images() {
   local body broken
-  body=$(cd "$dir" && gh pr view --json body --jq .body 2>&1) \
-    || refuse "could not read the PR body to check its images:
-$body"
+  body=$(cd "$dir" && gh pr view --json body --jq .body 2>/dev/null) \
+    || refuse "could not read the PR body to check its images"
   broken=$(printf '%s\n' "$body" \
-    | grep -oE '!\[[^]]*\]\([^)[:space:]]+|<img[^>]*[[:space:]]src=["'"'"'][^"'"'"']+' \
-    | sed -E 's/^!\[[^]]*\]\(//; s/^<img[^>]*src=["'"'"']//' \
+    | awk '/^[[:space:]]*```/ { fenced = !fenced; next } !fenced' \
+    | sed -E 's/`[^`]*`//g' \
+    | tr '\n' ' ' \
+    | grep -oiE '!\[[^]]*\]\(<?[^)[:space:]>]+|<img[^>]*[[:space:]]src=["'"'"']?[^"'"'"'[:space:]>]+' \
+    | sed -E 's/^!\[[^]]*\]\(<?//; s/^<img[^>]*src=["'"'"']?//I' \
     | grep -vE '^(https?:)?//|^data:' || true)
-  [[ -z "$broken" ]] || refuse "the PR body has images that will not load (a path is relative to the body file's folder, so gh left it unattached):
+  [[ -z "$broken" ]] || refuse "the PR body has images that will not load; use an https URL or an upload that gh pr edit --attach rewired:
 $broken"
 }
 
