@@ -154,7 +154,10 @@ find_ticket_by_linear() {
 
 # Find a brief file named <slug>.md (also matches an id-shaped <ID>.md filename).
 find_ticket_file() {
-  find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1
+  local f
+  f=$(find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1)
+  [[ -z "$f" ]] && f=$(find "$TICKETS_DIR" -name "[0-9][0-9]-$1.md" -type f 2>/dev/null | head -1)
+  printf '%s' "$f"
 }
 
 # Find an epic directory named <slug> that contains an _epic.md.
@@ -230,6 +233,7 @@ ticket_file=""
 plan_slug=""
 is_epic=0
 
+[[ "$mode" == "print-brief" ]] && raw="${raw##*/}"
 raw_lower=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
 
 if [[ "$raw" =~ ^([A-Za-z]+-[0-9]+)(-.+)?$ ]]; then
@@ -493,6 +497,11 @@ spawn_lane() {
     return 1
   fi
 
+  if [[ -z "${branch_override:-}" && -n "$existing_wt" && "$existing_wt" != "$s_wt" ]]; then
+    echo "wt: branch '$s_branch' is already checked out at $existing_wt — lane '$s_slug' would collide with '$(basename "$existing_wt")' on the same branch. Rename one brief, or pass --branch <name> to choose a branch." >&2
+    return 1
+  fi
+
   if [[ -n "${branch_override:-}" && -z "$existing_wt" && -d "$s_wt" ]]; then
     local dir_branch
     dir_branch=$(git -C "$s_wt" branch --show-current 2>/dev/null || true)
@@ -724,7 +733,7 @@ fi
 
 if [[ "$mode" == "single" ]]; then
   wt_path="$wt_dir/$slug"
-  branch="${branch_override:-${type_prefix}/${slug}}"
+  branch="${branch_override:-${type_prefix}/${slug#[0-9][0-9]-}}"
 
   initial=""
   if [[ -n "$ticket_file" ]]; then

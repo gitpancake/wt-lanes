@@ -62,4 +62,14 @@ assert_rc "id-shaped miss -> rc 1" $? 1
 "$WT" --print-brief nothing-matches-this >/dev/null 2>&1
 assert_rc "miss -> rc 1" $? 1
 
+mkdir -p "$TICKETS_DIR/parity/parity-epic"
+child="$TICKETS_DIR/parity/parity-epic/02-share-sources.md"
+printf -- '---\ntitle: Share sources\n---\nbody\n' > "$child"
+out=$("$WT" --print-brief 02-share-sources)
+assert_eq "epic child by its NN- name -> child brief" "$out" "$child"
+out=$("$WT" --print-brief feature/share-sources)
+assert_eq "epic child by its branch name -> child brief" "$out" "$child"
+out=$("$WT" --print-brief fix/auth-refactor)
+assert_eq "branch name of an unprefixed brief -> that brief" "$out" "$brief"
+
 finish
