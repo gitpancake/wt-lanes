@@ -44,7 +44,7 @@ _find_claude_pid() {
     [[ -z "$pid" || "$pid" == "1" ]] && return 1
     comm=$(ps -o comm= -p "$pid" 2>/dev/null)
     case "$comm" in
-      *claude*|pi|*/pi) printf '%s' "$pid"; return 0 ;;
+      *claude*|pi) printf '%s' "$pid"; return 0 ;;
     esac
   done
   return 1

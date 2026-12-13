@@ -111,7 +111,7 @@ lane_live_claude_pid() {
     kill -0 "$pid" 2>/dev/null || continue
     comm=$(ps -o comm= -p "$pid" 2>/dev/null)
     case "$comm" in
-      *claude*|pi|*/pi) printf '%s' "$pid"; return 0 ;;
+      *claude*|pi) printf '%s' "$pid"; return 0 ;;
     esac
   done
   return 1
