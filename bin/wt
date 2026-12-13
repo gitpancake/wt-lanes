@@ -70,6 +70,7 @@
 set -euo pipefail
 
 source "$HOME/.claude/agent-select.sh"
+source "$HOME/.claude/lane-dirs.sh"
 
 # ---- arg parse -------------------------------------------------------------
 
@@ -436,15 +437,10 @@ live_claude_pid() {
 }
 
 count_live_lanes() {
-  local roots root lane count=0
-  IFS=':' read -r -a roots <<< "${WT_ROOTS:-$HOME/Documents/code}"
-  for root in "${roots[@]}"; do
-    [[ -n "$root" ]] || continue
-    for lane in "$root"/*/.claude/worktrees/*/; do
-      [[ -d "$lane" ]] || continue
-      live_claude_pid "$lane" >/dev/null && count=$((count + 1))
-    done
-  done
+  local lane count=0
+  while read -r lane; do
+    live_claude_pid "$lane" >/dev/null && count=$((count + 1))
+  done < <(list_lane_dirs)
   echo "$count"
 }
 

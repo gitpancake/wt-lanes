@@ -10,6 +10,7 @@ export WT_DRY_RUN=1 WT_SKIP_GC=1 WT_NO_FETCH=1 WT_MAX_LANES=0
 unset WT_TICKET_SYNC WT_TYPE 2>/dev/null || true
 mkdir -p "$HOME/.claude/plans" "$HOME/.claude/scripts"
 cp "$REPO_DIR/share/agent-select.sh" "$HOME/.claude/agent-select.sh"
+cp "$REPO_DIR/share/lane-dirs.sh" "$HOME/.claude/lane-dirs.sh"
 ln -s "$REPO_DIR/scripts/dag-parse.sh" "$HOME/.claude/scripts/dag-parse.sh"
 
 repo="$TEST_TMP/repo"

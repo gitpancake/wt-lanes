@@ -23,6 +23,7 @@ for f in "$REPO_DIR"/hooks/*;   do [[ -e "$f" ]] && unlink_if_ours "$HOME/.claud
 unlink_if_ours "$HOME/.claude/agent-state-vocab.md"
 unlink_if_ours "$HOME/.claude/state-codes.sh"
 unlink_if_ours "$HOME/.claude/lane-windows.sh"
+unlink_if_ours "$HOME/.claude/lane-dirs.sh"
 unlink_if_ours "$HOME/.tmux/agent-board.sh"
 unlink_if_ours "$HOME/.tmux/lane-menu.sh"
 

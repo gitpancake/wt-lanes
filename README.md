@@ -120,7 +120,7 @@ Red = needs attention, yellow = external dep, green = active or done.
 
 | Env | Default | Purpose |
 |---|---|---|
-| `WT_ROOTS` | `~/Documents/code` | Colon-separated roots agent-board + wt-gc scan for worktrees. |
+| `WT_ROOTS` | `~/Documents/code:~` | Colon-separated roots agent-board, wt-gc and the lane cap scan for worktrees, one level deep, dot-folder repos (`~/.pye`) included. |
 | `WT_LAYOUT` | `window` | `pane`, `window`, or `session` — how the lane attaches to tmux. |
 | `WT_CLAUDE` | `claude` | The Claude launcher a lane runs. Point it at a wrapper script to give lanes their own settings. |
 | `WT_AGENT` | `claude` | `pye` runs the lane in Pye: `pi --model $WT_PI_MODEL`. |

@@ -23,6 +23,7 @@
 set -u
 
 source "$HOME/.claude/lane-windows.sh"
+source "$HOME/.claude/lane-dirs.sh"
 
 days=7
 dry_run=0
@@ -45,62 +46,59 @@ open_windows=$(tmux list-windows -a -F '#{window_name}' 2>/dev/null || true)
 
 swept=0
 scanned=0
-for root in $(printf '%s' "${WT_ROOTS:-$HOME/Documents/code}" | tr ':' ' '); do
-  for lane in "$root"/*/.claude/worktrees/*/; do
-    lane=${lane%/}
-    state_file="$lane/.claude/agent-state"
-    [[ -f "$state_file" ]] || continue
-    scanned=$((scanned + 1))
+while read -r -u 3 lane; do
+  state_file="$lane/.claude/agent-state"
+  [[ -f "$state_file" ]] || continue
+  scanned=$((scanned + 1))
 
-    state=$(head -n1 "$state_file" 2>/dev/null || true)
-    case "$state" in DONE*|"") continue ;; esac
+  state=$(head -n1 "$state_file" 2>/dev/null || true)
+  case "$state" in DONE*|"") continue ;; esac
 
-    mtime=$(lane_mtime "$state_file")
-    (( mtime > cutoff )) && continue
+  mtime=$(lane_mtime "$state_file")
+  (( mtime > cutoff )) && continue
 
-    pid=$(head -n1 "$lane/.claude/agent-pid" 2>/dev/null || true)
-    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      continue
-    fi
+  pid=$(head -n1 "$lane/.claude/agent-pid" 2>/dev/null || true)
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    continue
+  fi
 
-    label=$(head -n1 "$lane/.claude/tmux-window" 2>/dev/null || true)
-    if [[ -n "$label" ]] && printf '%s\n' "$open_windows" | grep -qx "$label"; then
-      continue
-    fi
+  label=$(head -n1 "$lane/.claude/tmux-window" 2>/dev/null || true)
+  if [[ -n "$label" ]] && printf '%s\n' "$open_windows" | grep -qx "$label"; then
+    continue
+  fi
 
-    resolved="IDLE"
-    if (( check_pr )) && command -v gh >/dev/null 2>&1; then
-      branch=$(git -C "$lane" branch --show-current 2>/dev/null || true)
-      if [[ -n "$branch" ]]; then
-        lane_head=$(git -C "$lane" rev-parse HEAD 2>/dev/null || true)
-        merged_heads=$(cd "$lane" && gh pr list --head "$branch" --state merged \
-          --json headRefOid --jq '.[].headRefOid' 2>/dev/null || true)
-        if [[ -n "$lane_head" ]] && printf '%s\n' "$merged_heads" | grep -qx "$lane_head"; then
-          resolved="DONE"
-        fi
+  resolved="IDLE"
+  if (( check_pr )) && command -v gh >/dev/null 2>&1; then
+    branch=$(git -C "$lane" branch --show-current 2>/dev/null || true)
+    if [[ -n "$branch" ]]; then
+      lane_head=$(git -C "$lane" rev-parse HEAD 2>/dev/null || true)
+      merged_heads=$(cd "$lane" && gh pr list --head "$branch" --state merged \
+        --json headRefOid --jq '.[].headRefOid' 2>/dev/null || true)
+      if [[ -n "$lane_head" ]] && printf '%s\n' "$merged_heads" | grep -qx "$lane_head"; then
+        resolved="DONE"
       fi
     fi
+  fi
 
-    case "$state" in IDLE*)
-      [[ "$resolved" == "IDLE" ]] && continue ;;
-    esac
+  case "$state" in IDLE*)
+    [[ "$resolved" == "IDLE" ]] && continue ;;
+  esac
 
-    age_days=$(( (now - mtime) / 86400 ))
-    if (( dry_run )); then
-      printf 'would sweep %-55s %-28s -> %s (%dd)\n' \
-        "$(basename "$lane")" "$state" "$resolved" "$age_days"
-      continue
-    fi
-
-    tmp="$state_file.tmp.$$"
-    printf '%s\n' "$resolved" > "$tmp" && mv -f "$tmp" "$state_file"
-    rm -f "$lane/.claude/tmux-paint" "$lane/.claude/agent-pid"
-    printf '[%s] %s: %s -> %s (%dd stale)\n' \
-      "$(date '+%Y-%m-%d %H:%M:%S')" "$lane" "$state" "$resolved" "$age_days" >> "$log_file"
-    printf 'swept %-55s %-28s -> %s (%dd)\n' \
+  age_days=$(( (now - mtime) / 86400 ))
+  if (( dry_run )); then
+    printf 'would sweep %-55s %-28s -> %s (%dd)\n' \
       "$(basename "$lane")" "$state" "$resolved" "$age_days"
-    swept=$((swept + 1))
-  done
-done
+    continue
+  fi
+
+  tmp="$state_file.tmp.$$"
+  printf '%s\n' "$resolved" > "$tmp" && mv -f "$tmp" "$state_file"
+  rm -f "$lane/.claude/tmux-paint" "$lane/.claude/agent-pid"
+  printf '[%s] %s: %s -> %s (%dd stale)\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$lane" "$state" "$resolved" "$age_days" >> "$log_file"
+  printf 'swept %-55s %-28s -> %s (%dd)\n' \
+    "$(basename "$lane")" "$state" "$resolved" "$age_days"
+  swept=$((swept + 1))
+done 3< <(list_lane_dirs)
 
 printf 'lane-state-sweep: %d scanned, %d swept (threshold %dd)\n' "$scanned" "$swept" "$days"

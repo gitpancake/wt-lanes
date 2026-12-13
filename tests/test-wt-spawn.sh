@@ -129,6 +129,29 @@ assert_rc "dead lane not counted" $rc 0
 
 for pid in $cap_pids; do kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
 
+dot_home="$TEST_TMP/dot-home"
+dot_repo="$dot_home/.dotrepo"
+mkdir -p "$dot_home/.claude"
+cp "$REPO_DIR/share/agent-select.sh" "$REPO_DIR/share/lane-dirs.sh" "$dot_home/.claude/"
+git init -q -b main "$dot_repo"
+git -C "$dot_repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+dot_pids=""
+for n in 1 2; do
+  lane_wt="$dot_repo/.claude/worktrees/dot-$n"
+  git -C "$dot_repo" worktree add -q -b "feature/dot-$n" "$lane_wt"
+  mkdir -p "$lane_wt/.claude"
+  "$fake_claude" -c "echo \$\$ > '$lane_wt/.claude/agent-pid'; sleep 30; :" &
+  dot_pids="$dot_pids $!"
+done
+for _ in $(seq 50); do
+  ready=$(ls "$dot_repo"/.claude/worktrees/dot-*/.claude/agent-pid 2>/dev/null | wc -l)
+  (( ready == 2 )) && break
+  sleep 0.1
+done
+out=$(cd "$dot_repo" && env -u WT_ROOTS HOME="$dot_home" WT_MAX_LANES=2 "$WT" third 2>&1); rc=$?
+assert_rc "live lanes in a dot-folder repo count against the cap" $rc 1
+for pid in $dot_pids; do kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
+
 fake_bin="$TEST_TMP/fakebin"
 mkdir -p "$fake_bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_TMUX_WINDOWS"\n' > "$fake_bin/tmux"
@@ -163,6 +186,7 @@ dag_home="$TEST_TMP/dag-home"
 mkdir -p "$dag_home/.claude/plans"
 ln -s "$REPO_DIR/scripts" "$dag_home/.claude/scripts"
 cp "$REPO_DIR/share/agent-select.sh" "$dag_home/.claude/agent-select.sh"
+cp "$REPO_DIR/share/lane-dirs.sh" "$dag_home/.claude/lane-dirs.sh"
 cat > "$dag_home/.claude/plans/TEAM-7.md" <<'EOF'
 <!-- slice-dag:start -->
 slices:
