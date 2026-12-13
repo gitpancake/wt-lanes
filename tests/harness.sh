@@ -12,6 +12,9 @@ REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wt-lanes-test.XXXXXX")
 trap 'rm -rf "$TEST_TMP"' EXIT
 
+export WT_GC_LOG_DIR="$TEST_TMP/logs"
+export LANE_SWEEP_LOG_DIR="$TEST_TMP/logs"
+
 PASSES=0
 FAILS=0
 

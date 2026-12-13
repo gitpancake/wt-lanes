@@ -44,7 +44,7 @@ CPU_LIMIT="${LANE_SWEEP_CPU:-80}"
 RSS_LIMIT_MB="${LANE_SWEEP_RSS_MB:-4096}"
 ORPHAN_AGE="${LANE_SWEEP_ORPHAN_AGE:-60}"
 
-LOG_FILE="$HOME/.claude/logs/lane-sweeper.log"
+LOG_FILE="${LANE_SWEEP_LOG_DIR:-$HOME/.claude/logs}/lane-sweeper.log"
 mkdir -p "$(dirname "$LOG_FILE")"
 
 log() {
