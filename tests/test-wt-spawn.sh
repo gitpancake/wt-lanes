@@ -40,6 +40,17 @@ for simplify_check in "complete body of work" "missed opportunities for simplici
   assert_contains "kickoff simplify pass covers: $simplify_check" "$out" "$simplify_check"
 done
 
+glm_model=fireworks/accounts/fireworks/models/glm-5p3
+out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye "$WT" my-feature)
+assert_contains "WT_AGENT=pye launches pi on glm-5p3" "$out" "agent:    pi --model $glm_model"
+assert_contains "WT_AGENT=pye lane follows the shared lane protocol" "$out" "~/.claude/docs/lane-protocol.md"
+out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye WT_PI_MODEL=other/model "$WT" my-feature)
+assert_contains "WT_PI_MODEL overrides the pye model" "$out" "agent:    pi --model other/model"
+out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye WT_PI_MODEL=anthropic/claude-x WT_ULTRACODE=1 "$WT" my-feature)
+assert_contains "a claude-named model does not make a pye lane a claude lane" "$out" "agent:    pi --model anthropic/claude-x"
+out=$(cd "$repo" && env -u WT_AGENT -u WT_AGENT_CMD WT_CLAUDE=claude-lane "$WT" my-feature)
+assert_contains "plain wt still launches claude-lane" "$out" "agent:    claude-lane"
+
 out=$(cd "$repo" && "$WT" --branch feature/existing-pr my-feature)
 assert_contains "--branch overrides derived branch" "$out" "branch:   feature/existing-pr"
 
@@ -151,6 +162,7 @@ assert_eq "dry run does not call wt-gc" "$([[ -e "$TEST_TMP/gc-called" ]] && ech
 dag_home="$TEST_TMP/dag-home"
 mkdir -p "$dag_home/.claude/plans"
 ln -s "$REPO_DIR/scripts" "$dag_home/.claude/scripts"
+cp "$REPO_DIR/share/agent-select.sh" "$dag_home/.claude/agent-select.sh"
 cat > "$dag_home/.claude/plans/TEAM-7.md" <<'EOF'
 <!-- slice-dag:start -->
 slices:
