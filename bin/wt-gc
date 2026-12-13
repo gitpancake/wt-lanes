@@ -33,8 +33,8 @@ set -o pipefail
 
 source "$HOME/.claude/lane-dirs.sh"
 
-# Roots scanned for worktrees. Colon-separated dirs, PATH-style.
-# Shared convention with agent-board — override both via WT_ROOTS.
+# Roots whose repos get `git worktree prune`. Lanes themselves come from
+# list_lane_dirs, which reads the same WT_ROOTS and default.
 IFS=':' read -r -a ROOTS <<< "${WT_ROOTS:-$HOME/Documents/code:$HOME}"
 THRESHOLD_HOURS=10
 DRY_RUN=0
