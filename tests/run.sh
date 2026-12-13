@@ -13,9 +13,10 @@ log_sizes() {
 }
 
 appended_test_lines() {
-  local size path
+  local before="$1" size path size_before
   while read -r size path; do
-    tail -c +"$((size + 1))" "$path" 2>/dev/null | grep -F "$test_root_marker"
+    size_before=$(printf '%s\n' "$before" | awk -v p="$path" 'substr($0, index($0, " ") + 1) == p { print $1 }')
+    tail -c +"$(( ${size_before:-0} + 1 ))" "$path" 2>/dev/null | grep -F "$test_root_marker"
   done
 }
 
@@ -26,7 +27,7 @@ for t in "$dir"/test-*.sh; do
   bash "$t" || rc=1
 done
 
-stray=$(printf '%s\n' "$sizes_before" | appended_test_lines)
+stray=$(log_sizes | appended_test_lines "$sizes_before")
 if [[ -n "$stray" ]]; then
   printf '\nFAIL tests wrote to the real log folder %s:\n%s\n' "$real_log_dir" "$stray"
   rc=1
