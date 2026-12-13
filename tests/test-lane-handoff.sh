@@ -45,7 +45,7 @@ assert_contains "no-pid reported" "$out" "no agent-pid recorded"
 # 4) stale agent-pid (dead / not claude) -> state set, warning, no kill.
 echo "99999999" > "$wt/.claude/agent-pid"
 out=$(CLAUDE_PROJECT_DIR="$wt" "$LANE_HANDOFF" "$doc" 2>&1)
-assert_contains "stale pid reported" "$out" "not a live claude"
+assert_contains "stale pid reported" "$out" "not a live agent"
 
 # 5) live lane session: state set + the agent-pid process is killed after
 #    grace, never the caller's own ancestry.

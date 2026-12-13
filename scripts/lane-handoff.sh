@@ -88,9 +88,9 @@ if [[ -z "$lane_pid" || "$lane_pid" == *[!0-9]* ]]; then
   exit 0
 fi
 case "$(ps -o comm= -p "$lane_pid" 2>/dev/null)" in
-  *claude*) ;;
+  *claude*|pi) ;;
   *)
-    printf 'lane-handoff: state set, but agent-pid %s is not a live claude — kill the lane session yourself so lane-run.sh can respawn with %s\n' "$lane_pid" "$doc"
+    printf 'lane-handoff: state set, but agent-pid %s is not a live agent — kill the lane session yourself so lane-run.sh can respawn with %s\n' "$lane_pid" "$doc"
     exit 0 ;;
 esac
 
