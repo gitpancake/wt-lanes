@@ -186,6 +186,13 @@ rm "$lanes/quiet-dirty/wip.txt"
 WT_ROOTS="$root" "$GC" --quiet
 assert_eq "changed lane logs the new line" "$(count_lines "$log_file" 'REMOVED quiet-dirty')" "1"
 
+mk_lane quiet-dry feature/quiet-dry
+echo "real user work" > "$lanes/quiet-dry/wip.txt"
+age_lane_24h quiet-dry
+WT_ROOTS="$root" "$GC" --quiet --dry-run
+WT_ROOTS="$root" "$GC" --quiet
+assert_eq "dry run does not hide the first real SKIP" "$(count_lines "$log_file" 'SKIP quiet-dry')" "1"
+
 WT_GC_LOG_MAX_BYTES=100 WT_ROOTS="$root" "$GC" --quiet
 [[ -f "$log_file.1" ]] && pass "oversize log moved to .1" || fail "oversize log moved to .1" "no $log_file.1"
 [[ -f "$notify_file.1" ]] && pass "oversize notify log moved to .1" || fail "oversize notify log moved to .1" "no $notify_file.1"

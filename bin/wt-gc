@@ -32,7 +32,7 @@ set -u
 set -o pipefail
 
 source "$HOME/.claude/lane-dirs.sh"
-source "$HOME/.claude/log-rotate.sh"
+source "$HOME/.claude/log-rotate.sh" 2>/dev/null || rotate_log() { :; }
 
 # Roots whose repos get `git worktree prune`. Lanes themselves come from
 # list_lane_folders, which reads the same WT_ROOTS and default.
@@ -71,10 +71,8 @@ NOTIFY_SECS=$(( NOTIFY_DIRTY_HOURS * 3600 ))
 NOW=$(date +%s)
 
 LAST_LOGGED="$LOG_DIR/wt-gc-last.tsv"
+[[ -f "$LOG_FILE" ]] || rm -f "$LAST_LOGGED"
 
-# Lane lines repeat every run while a lane stays blocked. A line is new when its
-# lane has no remembered text, the text differs once the ticking "age Nh" is
-# dropped, or max_age_secs (0 = never) has passed since it was last written.
 is_new_lane_line() {
   local lane="$1" text="$2" max_age_secs="$3" key last_text last_at
   key=$(sed -E 's/age [0-9]+h//g' <<< "$text")
@@ -87,9 +85,10 @@ is_new_lane_line() {
 }
 
 remember_lane_line() {
-  local lane="$1" key="$2"
-  { awk -F'\t' -v lane="$lane" '$1 != lane' "$LAST_LOGGED" 2>/dev/null; printf '%s\t%s\t%s\n' "$lane" "$key" "$NOW"; } > "$LAST_LOGGED.tmp"
-  mv -f "$LAST_LOGGED.tmp" "$LAST_LOGGED"
+  local lane="$1" key="$2" scratch="$LAST_LOGGED.$$"
+  (( DRY_RUN )) && return 0
+  { awk -F'\t' -v lane="$lane" '$1 != lane' "$LAST_LOGGED" 2>/dev/null; printf '%s\t%s\t%s\n' "$lane" "$key" "$NOW"; } > "$scratch"
+  mv -f "$scratch" "$LAST_LOGGED"
 }
 
 stamp() { printf '[%s] %s' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
