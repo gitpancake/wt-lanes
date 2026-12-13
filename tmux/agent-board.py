@@ -43,7 +43,7 @@ NOW = time.time()
 
 # Roots scanned for worktrees. Colon-separated, PATH-style; shared
 # convention with wt-gc.
-ROOTS = [p for p in os.environ.get("WT_ROOTS", str(HOME / "Documents/code")).split(":") if p]
+ROOTS = [p.rstrip("/") for p in os.environ.get("WT_ROOTS", f"{HOME / 'Documents/code'}:{HOME}").split(":") if p]
 
 # Reserved tmux window names that must never be treated as a lane label —
 # cockpit/board panes routinely host lane Claude processes.
@@ -345,6 +345,18 @@ def is_worktree_path(p):
     return "/.claude/worktrees/" in p
 
 
+def collect_root_lanes():
+    """Lane dirs one level under each root, dot-folders included. Mirrors
+    list_lane_dirs in share/lane-dirs.sh."""
+    found = []
+    for root in ROOTS:
+        for pattern in ("*", ".[!.]*"):
+            for wt in sorted(glob.glob(os.path.join(glob.escape(root), pattern, ".claude", "worktrees", "*/"))):
+                if os.path.isdir(wt) and wt.rstrip("/") not in found:
+                    found.append(wt.rstrip("/"))
+    return found
+
+
 def collect_lane_cwds(sessions):
     """Every lane cwd: worktree dir on disk under a root, OR a live session
     whose cwd is structurally a lane."""
@@ -356,10 +368,8 @@ def collect_lane_cwds(sessions):
             seen.add(p)
             lanes.append(p)
 
-    for root in ROOTS:
-        for wt in sorted(glob.glob(os.path.join(root, "*", ".claude", "worktrees", "*/"))):
-            if os.path.isdir(wt):
-                add(wt)
+    for wt in collect_root_lanes():
+        add(wt)
     for s in sessions:
         if is_worktree_path(s["cwd"]):
             add(s["cwd"])
