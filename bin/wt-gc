@@ -34,7 +34,7 @@ set -o pipefail
 source "$HOME/.claude/lane-dirs.sh"
 
 # Roots whose repos get `git worktree prune`. Lanes themselves come from
-# list_lane_dirs, which reads the same WT_ROOTS and default.
+# list_lane_folders, which reads the same WT_ROOTS and default.
 IFS=':' read -r -a ROOTS <<< "${WT_ROOTS:-$HOME/Documents/code:$HOME}"
 THRESHOLD_HOURS=10
 DRY_RUN=0
@@ -126,8 +126,39 @@ considered=0
 
 shopt -s nullglob 2>/dev/null || true
 
+clear_husk() {
+  local wt="$1" lane live_pid entry
+  lane=$(basename "${wt%/}")
+  if live_pid=$(lane_live_claude_pid "$wt"); then
+    log "SKIP $lane — live claude session (pid $live_pid, husk)"
+    return 1
+  fi
+  entry=$(find "${wt%/}" -mindepth 1 -maxdepth 1 ! -name .claude -print -quit)
+  if [[ -n "$entry" ]]; then
+    log "SKIP $lane — not a worktree but holds files outside .claude/ ($(basename "$entry"))"
+    return 1
+  fi
+  local state_file="$wt.claude/agent-state" stamp
+  stamp=$(_stat_mtime "$state_file") || stamp=$(_stat_mtime "$wt.claude") || stamp=$(_stat_mtime "${wt%/}")
+  if (( NOW - ${stamp:-$NOW} < THRESHOLD_SECS )); then
+    log "SKIP $lane — husk younger than ${THRESHOLD_HOURS}h"
+    return 1
+  fi
+  if (( DRY_RUN )); then
+    log "DRY-RUN would clear husk $lane"
+    return 0
+  fi
+  rm -rf "${wt%/}"
+  log "REMOVED husk $lane (not a git worktree, only .claude/ state)"
+}
+
 while read -r -u 3 lane_dir; do
   wt="$lane_dir/"
+  if [[ "$wt" == */.claude/worktrees/*/ && ! -e "$wt.git" && ! -L "$wt.git" ]]; then
+    considered=$((considered + 1))
+    if clear_husk "$wt"; then removed=$((removed + 1)); else skipped=$((skipped + 1)); fi
+    continue
+  fi
   state_file="$wt.claude/agent-state"
   [[ -f "$state_file" ]] || continue
 
@@ -234,7 +265,7 @@ while read -r -u 3 lane_dir; do
     log "FAIL $lane — git worktree remove failed (see log)"
     skipped=$((skipped + 1))
   fi
-done 3< <(list_lane_dirs)
+done 3< <(list_lane_folders)
 
 # Prune stale worktree admin entries (refs to dirs that no longer exist).
 for root in "${ROOTS[@]}"; do

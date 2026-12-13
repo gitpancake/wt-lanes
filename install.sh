@@ -10,7 +10,7 @@
 #   share/agent-state-vocab →  ~/.claude/agent-state-vocab.md
 #   share/lane-windows.sh   →  ~/.claude/lane-windows.sh    (tab palette + lookup)
 #   share/agent-select.sh   →  ~/.claude/agent-select.sh    (WT_AGENT → launch command)
-#   share/lane-dirs.sh      →  ~/.claude/lane-dirs.sh        (list_lane_dirs: every lane under the roots)
+#   share/lane-dirs.sh      →  ~/.claude/lane-dirs.sh        (list_lane_dirs: every worktree lane; list_lane_folders: also husks)
 #   tmux/agent-board.sh     →  ~/.tmux/agent-board.sh       (pinned status board)
 #   tmux/lane-menu.sh       →  ~/.tmux/lane-menu.sh         (lane jump menu)
 #
