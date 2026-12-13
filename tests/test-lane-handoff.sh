@@ -82,7 +82,8 @@ wait "$fake_pid" 2>/dev/null
 #    the spent sentinel is dropped so nothing respawns a finished lane.
 spawn_fake
 CLAUDE_PROJECT_DIR="$wt" WT_HANDOFF_KILL_GRACE=3 "$LANE_HANDOFF" "$doc" >/dev/null 2>&1
-CLAUDE_PROJECT_DIR="$wt" TMUX= "$REPO_DIR/scripts/lane-done.sh" >/dev/null 2>&1
+mkdir -p "$TEST_TMP/ghbin"; printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_TMP/ghbin/gh"; chmod +x "$TEST_TMP/ghbin/gh"
+PATH="$TEST_TMP/ghbin:$PATH" CLAUDE_PROJECT_DIR="$wt" TMUX= "$REPO_DIR/scripts/lane-done.sh" >/dev/null 2>&1
 sleep 5
 if kill -0 "$fake_pid" 2>/dev/null; then
   pass "DONE lane not killed"
