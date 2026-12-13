@@ -154,9 +154,17 @@ find_ticket_by_linear() {
 
 # Find a brief file named <slug>.md (also matches an id-shaped <ID>.md filename).
 find_ticket_file() {
-  local f
+  local f children
   f=$(find "$TICKETS_DIR" -name "$1.md" -type f 2>/dev/null | head -1)
-  [[ -z "$f" ]] && f=$(find "$TICKETS_DIR" -name "[0-9][0-9]-$1.md" -type f 2>/dev/null | head -1)
+  if [[ -z "$f" ]]; then
+    children=$(find "$TICKETS_DIR" -name "[0-9][0-9]-$1.md" -type f 2>/dev/null)
+    if [[ $(printf '%s\n' "$children" | grep -c .) -gt 1 ]]; then
+      echo "wt: '$1' is ambiguous — several epic children share it:" >&2
+      printf '  %s\n' $children >&2
+      return 0
+    fi
+    f="$children"
+  fi
   printf '%s' "$f"
 }
 
@@ -497,7 +505,7 @@ spawn_lane() {
     return 1
   fi
 
-  if [[ -z "${branch_override:-}" && -n "$existing_wt" && "$existing_wt" != "$s_wt" ]]; then
+  if [[ -z "${branch_override:-}" && "$(dirname "${existing_wt:-/}")" == */.claude/worktrees && "$(basename "$existing_wt")" != "$(basename "$s_wt")" ]]; then
     echo "wt: branch '$s_branch' is already checked out at $existing_wt — lane '$s_slug' would collide with '$(basename "$existing_wt")' on the same branch. Rename one brief, or pass --branch <name> to choose a branch." >&2
     return 1
   fi
@@ -733,7 +741,9 @@ fi
 
 if [[ "$mode" == "single" ]]; then
   wt_path="$wt_dir/$slug"
-  branch="${branch_override:-${type_prefix}/${slug#[0-9][0-9]-}}"
+  branch_slug="$slug"
+  [[ -n "$ticket_file" && -f "$(dirname "$ticket_file")/_epic.md" ]] && branch_slug="${slug#[0-9][0-9]-}"
+  branch="${branch_override:-${type_prefix}/${branch_slug}}"
 
   initial=""
   if [[ -n "$ticket_file" ]]; then
