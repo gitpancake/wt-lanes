@@ -2,9 +2,8 @@
 # Mark the lane finished: agent-state → DONE, lane's tmux window flashes then
 # stays green. The lane agent runs this as its FINAL tool call, once the PR is
 # open, every /code-review finding is addressed + pushed, and CI is green on the
-# head sha; it refuses (exit 1, no state write) without gh, or while `gh pr checks`
-# is red, pending or has no PR. A non-GitHub origin skips the checks but still
-# needs a pushed branch and a clean tree. Safe outside tmux — the state write still happens.
+# head sha; it refuses (exit 1, no state write) while `gh pr checks` is red,
+# pending or has no PR. Safe outside tmux — the state write still happens.
 #
 # Window resolution: $TMUX_PANE (authoritative — the lane agent's own pane),
 # falling back to the .claude/tmux-window label wt stamped at spawn.
@@ -24,7 +23,7 @@ command -v gh >/dev/null 2>&1 || refuse "gh is required to verify the PR head, a
 
 origin_url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
 if [[ -n "$origin_url" && "$origin_url" != *github.com* ]]; then
-  [[ -z "$(git -C "$dir" status --porcelain -- . ':!.claude' 2>/dev/null)" ]] \
+  [[ -z "$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ]] \
     || refuse "the working tree has uncommitted changes"
   upstream=$(git -C "$dir" rev-parse --abbrev-ref '@{u}' 2>/dev/null) \
     || refuse "the branch has no upstream; push it first"
