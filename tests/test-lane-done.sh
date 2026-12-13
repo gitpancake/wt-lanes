@@ -63,10 +63,13 @@ assert_contains "non-github skip is announced" "$out" "no GitHub remote"
 assert_eq "non-github writes DONE" "$(cat "$local_lane/.claude/agent-state")" "DONE"
 
 rm -f "$local_lane/.claude/agent-state"
-echo x > "$local_lane/dirty.txt"
+echo x > "$local_lane/tracked.txt"
+git -C "$local_lane" add tracked.txt
+echo untracked > "$local_lane/scratch.txt"
 out=$(run_local); rc=$?
 assert_rc "non-github dirty tree refused" "$rc" 1
-rm -f "$local_lane/dirty.txt"
+git -C "$local_lane" -c user.email=t@t -c user.name=t commit -q -m tracked
+git -C "$local_lane" push -q 2>/dev/null
 
 git -C "$local_lane" -c user.email=t@t -c user.name=t commit -q --allow-empty -m unpushed
 out=$(run_local); rc=$?
