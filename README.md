@@ -123,7 +123,9 @@ Red = needs attention, yellow = external dep, green = active or done.
 | `WT_ROOTS` | `~/Documents/code` | Colon-separated roots agent-board + wt-gc scan for worktrees. |
 | `WT_LAYOUT` | `window` | `pane`, `window`, or `session` — how the lane attaches to tmux. |
 | `WT_CLAUDE` | `claude` | The Claude launcher a lane runs. Point it at a wrapper script to give lanes their own settings. |
-| `WT_AGENT_CMD` | (unset) | Full launch command override; wins over `WT_CLAUDE`. Use it to run another agent CLI, e.g. `WT_AGENT_CMD='pi ...'`. |
+| `WT_AGENT` | `claude` | `pye` runs the lane in Pye: `pi --model $WT_PI_MODEL`. |
+| `WT_PI_MODEL` | `fireworks/accounts/fireworks/models/glm-5p3` | Model for `WT_AGENT=pye`. |
+| `WT_AGENT_CMD` | (unset) | Full launch command override; wins over `WT_AGENT` and `WT_CLAUDE`. Use it to run another agent CLI, e.g. `WT_AGENT_CMD='pi ...'`. |
 | `WT_MAX_LANES` | `10` | Refuse to spawn past this many running lanes (worktrees under `WT_ROOTS` with a live claude `agent-pid`). `0` disables the cap. |
 | `WT_MAX_RESPAWNS` | `3` | How many times a lane is restarted after a context handoff before it is left for you. |
 | `WT_NO_WATCH` | (unset) | Set to `1` to skip the auto-attached monitor pane. |

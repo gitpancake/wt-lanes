@@ -40,6 +40,15 @@ for simplify_check in "complete body of work" "missed opportunities for simplici
   assert_contains "kickoff simplify pass covers: $simplify_check" "$out" "$simplify_check"
 done
 
+glm_model=fireworks/accounts/fireworks/models/glm-5p3
+out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye "$WT" my-feature)
+assert_contains "WT_AGENT=pye launches pi on glm-5p3" "$out" "agent:    pi --model $glm_model"
+assert_contains "WT_AGENT=pye lane follows the shared lane protocol" "$out" "~/.claude/docs/lane-protocol.md"
+out=$(cd "$repo" && env -u WT_AGENT_CMD -u WT_PI_MODEL WT_AGENT=pye WT_PI_MODEL=other/model "$WT" my-feature)
+assert_contains "WT_PI_MODEL overrides the pye model" "$out" "agent:    pi --model other/model"
+out=$(cd "$repo" && env -u WT_AGENT -u WT_AGENT_CMD WT_CLAUDE=claude-lane "$WT" my-feature)
+assert_contains "plain wt still launches claude-lane" "$out" "agent:    claude-lane"
+
 out=$(cd "$repo" && "$WT" --branch feature/existing-pr my-feature)
 assert_contains "--branch overrides derived branch" "$out" "branch:   feature/existing-pr"
 

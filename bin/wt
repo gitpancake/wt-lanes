@@ -41,11 +41,13 @@
 #   WT_NO_FETCH=1     skip pre-spawn fetch + ff
 #   WT_NO_DEPS=1      skip node_modules provisioning (lane installs its own)
 #   WT_LAYOUT=        pane|window|session (default: window)
-#   WT_AGENT_CMD='pi ...' full launch command override
+#   WT_AGENT=pye      run the lane in Pye (pi on WT_PI_MODEL) instead of Claude;
+#                     any other value is rejected. Default: claude
+#   WT_AGENT_CMD='pi ...' full launch command override; wins over WT_AGENT
 #   WT_ULTRACODE=1    opt a Claude lane INTO ultracode mode (default: off since
 #                     2026-09-10 — xhigh thinking is retained across the lane's
 #                     single mega-turn, ~35% of ctx growth, and it licenses fan-out)
-#   WT_PI_MODEL=openai-codex/gpt-5.5  Pi model override
+#   WT_PI_MODEL=fireworks/accounts/fireworks/models/glm-5p3  model for WT_AGENT=pye
 #   WT_DRY_RUN=1      print what would spawn, don't actually spawn; skips the wt-gc reap
 #   WT_DAG=1          equivalent to --dag flag
 #
@@ -66,6 +68,14 @@
 #   - No tmux at all: prints the path so you can cd in manually
 
 set -euo pipefail
+
+case "${WT_AGENT:-claude}" in
+  claude) ;;
+  pye)
+    : "${WT_AGENT_CMD:=pi --model ${WT_PI_MODEL:-fireworks/accounts/fireworks/models/glm-5p3}}"
+    ;;
+  *) echo "wt: unknown WT_AGENT='$WT_AGENT' (expected claude or pye)" >&2; exit 1 ;;
+esac
 
 # ---- arg parse -------------------------------------------------------------
 
@@ -468,8 +478,6 @@ spawn_lane() {
     wt-gc --quiet --hours 24 >/dev/null 2>&1 || true
   fi
 
-  # Default agent = Claude via claude-lane ($WT_CLAUDE). Pi only on explicit
-  # WT_AGENT_CMD='pi ...' override (tix sets it per ticket root).
   local agent_cmd="${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}"
 
   # Ultracode is OPT-IN (WT_ULTRACODE=1) since 2026-09-10. A lane's whole brief
@@ -524,6 +532,7 @@ spawn_lane() {
     echo "  base:     $lane_base_ref"
     echo "  worktree: $s_wt"
     echo "  label:    $s_label"
+    echo "  agent:    $agent_cmd"
     [[ -n "$s_initial" ]] && echo "  kickoff:  $s_initial"
     return 0
   fi
@@ -717,7 +726,7 @@ if [[ "${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}" == *claude* ]]; then
   harness_rule="Cross-layer slice or layer-specialist work? Dispatch the matching subagent (backend / frontend / infra / general-purpose / Explore) via the Agent tool with a WRITTEN prompt — never subagent_type fork (it inherits your whole context) and never a Workflow — do not impersonate it inline — and inline shared setup VALUES (tokens, env, IDs) into the agent prompt so siblings never re-derive them. An Agent result of [Request interrupted by user for tool use] means the subagent was killed, not that it declined: git status, read what landed on disk, continue; anything poll-shaped is ONE timeout/until Bash loop, never repeated calls. Read economy: grep first, Read with offset/limit; after an Edit the result is already in context — never full-file re-read, especially test files between tdd cycles. Past ~240K context (a non-blocking nudge fires at 260K/320K/380K): if implementation is shipped and only the review loop remains, do NOT hand off — finish the loop (one poll + one feedback pass) and lane-done.sh. Otherwise wrap the in-flight slice, commit, run /handoff, then run ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call and stop — the lane runner respawns a fresh session that /resumes the doc and continues the brief, including a pending review loop. Do not compact."
   resume_template="Autonomous mode, resumed after a context handoff ({N}/{MAX}). Run /resume with the handoff doc at {DOC} — it carries the lane state; re-read the brief it points to before acting. Continue the work end-to-end, including any pending review loop. Verification is CHEAP and FOREGROUND: \`bun type-check\` (~15s warm / ~45s cold) and scoped tests run as one plain foreground Bash command — never run_in_background, never piped into \`tail\`. Never kill build tools by pattern (pkill/killall) — it reaps sibling lanes' checks; kill only PIDs you spawned. A rebase that replays cleanly with no new code of yours since the last green check needs no local re-verify — push; CI's pr-checks re-runs the same type-check on every push. PR not open yet → after the final slice: ${simplify_rule} Then run /ship-pr. ${review_rule} ${stop_rule} If context forces another handoff: /handoff, then ~/.claude/scripts/lane-handoff.sh <doc-path> as your FINAL tool call."
 else
-  harness_rule="Use Pi-native session discipline: /compact when context grows but the active path is coherent, /handoff before strategy changes. Load the matching Pi skill (tdd, diagnose, handoff) for specialized work."
+  harness_rule="Follow the lane protocol in ~/.claude/docs/lane-protocol.md: it owns the review loop, stop conditions and the handoff contract. Use Pi-native session discipline: /compact when context grows but the active path is coherent, /handoff before strategy changes. Load the matching Pi skill (tdd, diagnose, handoff) for specialized work."
   resume_template=""
 fi
 
