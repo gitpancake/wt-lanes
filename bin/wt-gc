@@ -126,8 +126,35 @@ considered=0
 
 shopt -s nullglob 2>/dev/null || true
 
+clear_husk() {
+  local wt="$1" lane entry
+  lane=$(basename "${wt%/}")
+  local live_pid
+  if live_pid=$(lane_live_claude_pid "$wt"); then
+    log "SKIP $lane — live claude session (pid $live_pid, husk)"
+    return 1
+  fi
+  for entry in "$wt".[!.]* "$wt"*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    [[ "$(basename "$entry")" == ".claude" ]] && continue
+    log "SKIP $lane — not a worktree but holds files outside .claude/ ($(basename "$entry"))"
+    return 1
+  done
+  if (( DRY_RUN )); then
+    log "DRY-RUN would clear husk $lane"
+    return 0
+  fi
+  rm -rf "${wt%/}"
+  log "REMOVED husk $lane (not a git worktree, only .claude/ state)"
+}
+
 while read -r -u 3 lane_dir; do
   wt="$lane_dir/"
+  if [[ "$wt" == */.claude/worktrees/*/ && ! -e "$wt.git" ]]; then
+    considered=$((considered + 1))
+    if clear_husk "$wt"; then removed=$((removed + 1)); else skipped=$((skipped + 1)); fi
+    continue
+  fi
   state_file="$wt.claude/agent-state"
   [[ -f "$state_file" ]] || continue
 
