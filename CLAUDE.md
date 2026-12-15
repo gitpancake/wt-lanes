@@ -126,6 +126,12 @@ states, pruned on write).
   writes it to `<wt>/.claude/agent-pid`. The board uses agent-pid to
   detect orphans. Don't change the walk depth without auditing the board.
 
+## CI and releases
+
+- CI is `.github/workflows/ci.yml`, on a macOS runner. `verify` installs tmux, runs `./install.sh`, then `tests/run.sh`. The install step is needed because bins resolve scripts through `~/.claude` (invariant 3).
+- Its `release` job runs on `main` after `verify` passes. It reads `VERSION` and, if no `v<version>` release exists, creates the tag and a GitHub release with generated notes. Cut a release by merging a PR that changes `VERSION`. Never push a tag by hand.
+- The README opens with `docs/banner.svg`. Its version badge reads the newest GitHub release.
+
 ## Non-goals
 
 - No Windows support.

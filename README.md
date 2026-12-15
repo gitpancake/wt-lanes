@@ -1,7 +1,23 @@
-# wt-lanes
+<p align="center">
+  <img src="docs/banner.svg" alt="wt-lanes: one ticket, one worktree, one agent" width="100%">
+</p>
 
-Parallel autonomous lanes for Claude Code — a worktree per ticket, a tmux
-window per lane, one status board that watches them all.
+<p align="center">
+  <a href="https://github.com/gitpancake/wt-lanes/actions/workflows/ci.yml"><img src="https://github.com/gitpancake/wt-lanes/actions/workflows/ci.yml/badge.svg?branch=main" alt="ci"></a>
+  <a href="https://github.com/gitpancake/wt-lanes/releases"><img src="https://img.shields.io/github/v/release/gitpancake/wt-lanes?sort=semver&label=version" alt="version"></a>
+  <img src="https://img.shields.io/badge/bash-3.2%2B-blue" alt="bash 3.2+">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/gitpancake/wt-lanes" alt="MIT licence"></a>
+</p>
+
+Run several Claude Code agents at once, each on its own ticket, and see at a glance which one needs you.
+
+`wt <slug>` gives one piece of work its own git worktree, its own branch and its own tmux window with an agent running in it. A status board and coloured tabs show the state of every one.
+
+- **One command per lane.** `wt my-feature` makes the worktree, the branch and the window, and starts the agent.
+- **No shared files.** Each agent works in its own copy of the repo, so two never edit the same checkout.
+- **State you can see.** Hooks record what each agent is doing. A tab turns red when its lane is blocked on you.
+- **Lanes that outlive a full context.** When a session fills up, the agent writes a handoff note and a fresh session carries on from it.
+- **Cleanup that will not eat your work.** `wt-gc` removes old worktrees. It leaves a dirty one alone unless you force it, and never touches one with a live agent.
 
 ```
 LANES                         STATE              CTX
@@ -11,32 +27,86 @@ webhook-replay      r✓3/3     DONE                88K
 sla-tracking                  WAITING:review     32K
 ```
 
-## What it is
+**Contents:** [Quick start](#quick-start) · [Usage](#usage) · [Reading the lanes](#reading-the-lanes) · [Configuration](#configuration) · [How it works](#how-it-works) · [What you bring yourself](#what-you-bring-yourself) · [Contributing](#contributing) · [Releases](#releases) · [Tests](#tests) · [Licence](#licence)
 
-A small bundle of bash + tmux glue (plus a python status board) that turns
-Claude Code from "one terminal window" into "an arbitrary number of fire-and-forget
-lanes you can see at a glance." The unit of work is a git worktree on its own
-branch, driven by its own agent session, observable from a pinned status board.
+## Quick start
 
-If you are setting this up for the first time, four words carry most of this
-page:
+If you are new to this, four words carry most of the page:
 
-- A **ticket** (or **brief**) is a text file that describes one piece of work
-  and what done looks like.
-- A **worktree** is a second copy of your repository on its own branch. It is a
-  git feature, and it lets several agents work at once without touching each
-  other's files.
-- **tmux** is a program that keeps several terminal windows open inside one
-  terminal and lets you switch between them.
-- A **lane** is one agent working on one ticket in its own worktree and its own
-  tmux window.
+- A **ticket** (or **brief**) is a text file that describes one piece of work and what done looks like.
+- A **worktree** is a second copy of your repository on its own branch. It is a git feature, and it lets several agents work at once without touching each other's files.
+- **tmux** is a program that keeps several terminal windows open inside one terminal and lets you switch between them.
+- A **lane** is one agent working on one ticket in its own worktree and its own tmux window.
 
-The pieces:
+You need `bash`, `git`, `tmux` and an agent CLI, which is [Claude Code](https://claude.com/claude-code) by default. `jq` and `gh` are optional, as are `terminal-notifier` (macOS) and `notify-send` (Linux) for notifications. It runs on macOS and Linux.
+
+```bash
+git clone https://github.com/gitpancake/wt-lanes ~/.wt-lanes
+~/.wt-lanes/install.sh
+```
+
+The installer symlinks everything into place, so a `git pull` in the clone updates it. `wt`, `wt-gc` and `lane-sweeper` go to `~/.local/bin`, which must be on your `PATH`.
+
+It then prints two steps to do by hand, because they change files it will not edit for you:
+
+1. Merge the hook block it prints into `~/.claude/settings.json`.
+2. Add the tmux key bindings it prints to `~/.tmux.conf`.
+
+Now, inside a git repo and inside tmux:
+
+```bash
+WT_DRY_RUN=1 wt my-feature     # print what would happen
+wt my-feature                  # do it
+```
+
+A new window opens on branch `feature/my-feature`, in a worktree at `.claude/worktrees/my-feature`, with the agent running.
+
+To uninstall, run `~/.wt-lanes/uninstall.sh`.
+
+## Usage
+
+```
+wt [--type <prefix>] <slug-or-ticket>
+wt --branch <name> <slug>
+wt --base <ref> <slug>
+wt --print-brief <slug-or-ticket>
+wt --dag <TICKET>
+wt --resolve <TICKET>
+```
+
+| Command | What it does |
+| --- | --- |
+| `wt <slug>` | Starts one lane on a new branch `feature/<slug>`. If a brief with that name exists under `$TICKETS_DIR`, the agent is sent a first message that points it at the brief. With no brief you get the worktree and the agent, and no first message. |
+| `wt TEAM-123` | Finds the brief whose frontmatter has `linear: TEAM-123` and starts a lane on it. The lane takes the brief's own filename as its slug. |
+| `wt <epic-folder>` | Uses the epic's `_epic.md` as the brief. |
+| `wt --type fix <slug>` | Names the branch `fix/<slug>`. The default prefix is `feature`. `WT_TYPE` does the same. |
+| `wt --branch <name> <slug>` | Starts the lane on a branch that already exists, such as the head of an open pull request. |
+| `wt --base <ref> <slug>` | Cuts the new branch from `<ref>`. The default is the default branch on `origin`. `WT_BASE` does the same. |
+| `wt --print-brief <slug>` | Prints the path of the brief the argument resolves to, then exits. |
+| `wt --dag <TICKET>` | Reads a slice plan from `~/.claude/plans/<TICKET>.md` and starts a lane for each slice that is ready. Dormant: it needs that plan file. |
+| `wt --resolve <TICKET>` | After some slices merge, starts the lanes that are now unblocked. Dormant, like `--dag`. |
+| `wt --help` | Prints the full reference, with every environment variable. |
+
+`wt-gc` removes worktrees whose lane is finished or abandoned. The branch is always kept.
+
+| Command | What it does |
+| --- | --- |
+| `wt-gc` | Removes lanes whose state file has not changed for 10 hours, if the tree is clean and nothing is unpushed. |
+| `wt-gc --dry-run` | Reports what it would do and changes nothing. |
+| `wt-gc --hours 24` | Uses a different age. |
+| `wt-gc --reap-merged` | Also removes any lane whose pull request is merged, whatever its age. |
+| `wt-gc --notify-dirty-hours 120` | Logs a notice for dirty lanes older than this. It does not remove them. |
+| `wt-gc --force` | Skips the clean-tree and unpushed-commits checks, so it can delete work. It still never removes a lane with a live agent. |
+| `wt-gc --quiet` | Prints nothing. It still writes `~/.claude/logs/wt-gc.log`. |
+
+`lane-sweeper [--dry-run] [--quiet]` kills runaway build processes inside lane worktrees. It only looks at processes on its own allowlist of build tools.
+
+The pieces, by name:
 
 | Piece | Role |
 |---|---|
 | `wt <slug>` | Spawner. Creates a worktree, a branch, an agent-state file, and a tmux window/pane running `claude` (or whatever `WT_CLAUDE` / `WT_AGENT_CMD` names). The lane is fire-and-forget from there. |
-| `wt-gc` | Reaper. Cleans up lanes whose worktree is gone or whose agent pid is dead. |
+| `wt-gc` | Cleaner. Removes the worktrees of finished and abandoned lanes, after its safety checks. |
 | `agent-board` | The status board. Reads every lane's `agent-state` file, renders one row per lane, color-coded. Pin it in a tmux pane. |
 | `lane-watch` | Per-lane monitor pane. Renders one lane's state + git status. Attached automatically by `wt`. |
 | `lane-paint` | Tab painter. Colours each lane's tmux tab by state, so a lane that is blocked on you is visible from any window without opening anything. |
@@ -45,33 +115,7 @@ The pieces:
 | Hooks | `agent-state-active`, `agent-state-idle`, `agent-state-waiting`, `precheck-stop` — Claude Code hooks that keep the state file in sync with what the agent is actually doing. |
 | Lane session hooks | `lane-ctx-nudge` tells a lane to wrap up and hand off as its context grows. `lane-reaper` kills build processes a dead lane left running. Both do nothing outside a lane. |
 
-## Install
-
-```bash
-git clone https://github.com/gitpancake/wt-lanes ~/.wt-lanes
-~/.wt-lanes/install.sh
-```
-
-Then complete two one-time steps the installer prints:
-
-1. Merge the hook registration block into `~/.claude/settings.json`.
-2. Add the tmux keybinding for the agent-board pane.
-
-Uninstall: `~/.wt-lanes/uninstall.sh`.
-
-### Dependencies
-
-Required: `bash`, `git`, `tmux`, and an agent CLI — [Claude Code](https://claude.com/claude-code) by default.
-Optional: `jq`, `gh`, `terminal-notifier` (macOS) / `notify-send` (linux).
-
-## Quickstart
-
-```bash
-wt my-feature                          # spawn a lane on a fresh branch
-wt --branch existing-pr-branch         # spawn a lane on an existing branch
-wt --dag epic-slug                     # spawn ready-set lanes from a plan DAG (dormant; needs ~/.claude/plans/<TICKET>.md)
-wt-gc                                  # reap dead lanes
-```
+## Reading the lanes
 
 Open the status board:
 
@@ -81,8 +125,7 @@ Open the status board:
 ~/.tmux/agent-board.sh
 ```
 
-Or skip the board entirely. Lane tabs carry their own state, so you never have
-to walk `prefix + <number>` through them to find out who needs you:
+Or skip the board entirely. Lane tabs carry their own state, so you never have to walk `prefix + <number>` through them to find out who needs you:
 
 | Tab colour | Meaning |
 |---|---|
@@ -97,11 +140,9 @@ to walk `prefix + <number>` through them to find out who needs you:
 # prefix + b   jump to the next blocked lane
 ```
 
-Switching to a lane's tab acknowledges it and the colour clears, so a tab you
-have already dealt with is not still lit on the way out. It lights again when
-that lane blocks on something new.
+Switching to a lane's tab acknowledges it and the colour clears, so a tab you have already dealt with is not still lit on the way out. It lights again when that lane blocks on something new.
 
-## The state machine
+### The states
 
 Every lane writes to `<worktree>/.claude/agent-state` via the registered hooks:
 
@@ -113,8 +154,7 @@ Every lane writes to `<worktree>/.claude/agent-state` via the registered hooks:
 | `RUNNING:precheck` / `DONE` / `FAILED:<step>` | `precheck-stop` | Lane just stopped — the precheck contract is running (typecheck, tests, etc.). |
 | `HANDOFF:<doc-path>` | `lane-handoff.sh` (lane's final tool call after `/handoff`) | Context forced a session swap mid-brief. The script also TERMs the lane's claude (pid from `agent-pid`, ~20s grace — an interactive session never exits by itself) so `lane-run.sh` unblocks, reads the state, and respawns a fresh session that `/resume`s the doc; persists only if the respawn cap is hit. |
 
-The board reads each lane's state file every 2 seconds and renders accordingly.
-Red = needs attention, yellow = external dep, green = active or done.
+The pause codes are listed in [`share/agent-state-vocab.md`](share/agent-state-vocab.md).
 
 ## Configuration
 
@@ -133,6 +173,8 @@ Red = needs attention, yellow = external dep, green = active or done.
 | `WT_TICKET_SYNC` | (unset) | Optional executable invoked with the slug on lane spawn. Pair with [tix](https://github.com/gitpancake/tix). |
 | `TICKETS_DIR` | `~/.claude/tickets` | Where `wt <slug>` resolves slugs to brief files. Optional — `wt --branch` works without tickets. |
 
+`wt --help` lists the rest: `WT_TYPE`, `WT_BASE`, `WT_NO_FETCH`, `WT_NO_DEPS`, `WT_NO_LINK`, `WT_ULTRACODE`, `WT_DRY_RUN` and `WT_DAG`.
+
 The context nudge reads its thresholds from `~/.claude/lane.config`, a shell file. Without it the defaults apply:
 
 ```bash
@@ -142,61 +184,68 @@ LANE_CTX_REFIRE_PAST_LAST=60000                # repeat interval past the last p
 LANE_CTX_POST_PR_REFIRE=15000                  # repeat interval past the last post-PR tier
 ```
 
-## Integrations
+To run a check each time an agent stops, put an executable `.claude/precheck.sh` in your repo. The `precheck-stop` hook runs it in the background and sets the lane to `DONE` or `FAILED:<step>`.
 
-- **[`tix`](https://github.com/gitpancake/tix)** — ticket TUI. `wt <slug>` resolves
-  against `$TICKETS_DIR`. Tix's `p` key pickups call back into `wt`.
-- **Linear** — `wt <linear-id>` resolves the id against `linear:` frontmatter in
-  your briefs and spawns a lane on it.
+## How it works
 
-## Layout
-
-```
-wt-lanes/
-├── bin/                  on-PATH executables
-│   ├── wt                lane spawner
-│   ├── wt-gc             dead-lane reaper
-│   └── lane-sweeper      periodic reaper for runaway build processes across all lanes
-├── scripts/              called by absolute path from wt + hooks
-│   ├── lane-run.sh       lane runner: respawns the agent to /resume a handoff doc
-│   ├── lane-done.sh      final call: marks the lane DONE
-│   ├── lane-handoff.sh   final call: marks the lane HANDOFF and TERMs its claude
-│   ├── lane-revive.sh    restarts a lane from its handoff doc
-│   ├── lane-state-sweep.sh  clears wedged agent-state files
-│   ├── lane-watch.sh     per-lane monitor pane
-│   ├── lane-pause.sh     manual state writer
-│   ├── lane-paint.sh     colours a lane's tmux tab by state
-│   └── dag-parse.sh      DAG-mode plan parser
-├── hooks/                Claude Code hooks
-│   ├── _state-write.sh   shared helper (routes lane vs cockpit, atomic writes)
-│   ├── agent-state-active.sh
-│   ├── agent-state-idle.sh
-│   ├── agent-state-waiting.sh
-│   ├── precheck-stop.sh
-│   ├── lane-ctx-nudge.sh context-size nudge (PostToolUse, lane-only)
-│   └── lane-reaper.sh    kills a dead lane's build processes (SessionEnd, lane-only)
-├── share/
-│   ├── agent-state-vocab.md   reason-code vocab (human docs)
-│   ├── state-codes.sh         reason-code vocab (machine source of truth)
-│   └── lane-windows.sh        tab palette, state→class, window↔worktree lookup
-├── tests/                     dependency-free bash suite — tests/run.sh
-├── tmux/
-│   ├── agent-board.py         the status board
-│   ├── agent-board.sh         thin launcher (installed path contract)
-│   └── lane-menu.sh           the lane jump menu
-├── install.sh
-└── uninstall.sh
+```mermaid
+flowchart LR
+    wt["wt &lt;slug&gt;"] --> lane["worktree + branch<br/>+ tmux window"]
+    lane --> run["lane-run.sh<br/>starts the agent"]
+    run --> agent["agent session"]
+    agent -->|"hooks on each tool call"| state[".claude/agent-state"]
+    state --> board["agent-board"]
+    state --> tabs["tab colours<br/>and jump menu"]
+    agent -->|"context full"| handoff["lane-handoff.sh"]
+    handoff -->|"fresh session resumes"| run
+    agent -->|"work finished"| done["lane-done.sh"]
+    done --> state
 ```
 
-## Tests
+1. `wt` resolves its argument to a brief, if there is one. It fetches, then creates the worktree at `<repo>/.claude/worktrees/<slug>` and the branch `<type>/<slug>`.
+2. It writes `IDLE` to `<worktree>/.claude/agent-state` and gives the lane its own port number in `.env.local.port`, counting up from 3100.
+3. It opens a tmux window and starts the agent through `scripts/lane-run.sh`. If there is a brief, the agent's first message tells it to read the brief and work through it.
+4. While the agent works, Claude Code hooks write its state to the state file: `ACTIVE:<tool>` before each tool call, `IDLE` when it stops, `WAITING:<code>` when it needs you.
+5. The board, the tab painter and the jump menu only read that file. The board redraws every 2 seconds.
+6. When the context is nearly full, a hook tells the agent to hand off. The agent writes a note and runs `lane-handoff.sh`, which stops the session. `lane-run.sh` then starts a fresh one that resumes from the note, up to `WT_MAX_RESPAWNS` times.
+7. When the work is finished the agent runs `lane-done.sh`. It refuses unless the lane's pull request is open and its checks are green. Then it writes `DONE` and the tab turns green.
+8. Later, `wt-gc` removes the worktree.
 
-```bash
-tests/run.sh        # whole suite; plain bash + git, no bats needed
-```
+The state file is the contract. Hooks write it, and everything else reads it.
 
-Covers dag-parse's exit-code contract, `wt`'s slug/ticket/epic/tombstone
-resolution and dry-run spawn derivation, and wt-gc's safety gates
-(age / dirty / unpushed / notify).
+| Path | Job |
+| --- | --- |
+| `bin/wt` | Starts a lane. |
+| `bin/wt-gc` | Removes finished and abandoned worktrees. |
+| `bin/lane-sweeper` | Kills runaway build processes across all lanes. |
+| `scripts/lane-run.sh` | Runs the agent, and starts a fresh one after a handoff. |
+| `scripts/lane-done.sh` | The agent's last call: marks the lane `DONE`. |
+| `scripts/lane-handoff.sh` | The agent's last call before a session swap: marks the lane `HANDOFF` and stops the session. |
+| `scripts/lane-revive.sh` | Restarts a lane from its handoff note. |
+| `scripts/lane-pause.sh` | Records why a lane has paused. |
+| `scripts/lane-paint.sh` | Colours a lane's tmux tab by state. |
+| `scripts/lane-watch.sh` | The monitor pane for one lane. |
+| `scripts/lane-state-sweep.sh` | Clears state files that are stuck. |
+| `scripts/dag-parse.sh` | Reads the slice plan for `--dag`. |
+| `hooks/agent-state-*.sh` | Claude Code hooks that write `ACTIVE`, `IDLE` and `WAITING`. |
+| `hooks/_state-write.sh` | Shared by those hooks. Writes the state file in one step. |
+| `hooks/precheck-stop.sh` | Runs your repo's `.claude/precheck.sh` when the agent stops. |
+| `hooks/lane-ctx-nudge.sh` | Tells a lane to wrap up as its context grows. |
+| `hooks/lane-reaper.sh` | Kills build processes a finished session left running. |
+| `share/state-codes.sh` | The pause codes, for scripts. |
+| `share/agent-state-vocab.md` | The pause codes, for people. |
+| `share/lane-windows.sh` | The tab colours, and the lookup from tmux window to worktree. |
+| `share/agent-select.sh` | Turns `WT_AGENT` into the command to launch. |
+| `share/lane-dirs.sh` | Lists every lane worktree under `WT_ROOTS`. |
+| `share/log-rotate.sh` | Keeps one previous copy of each log. |
+| `tmux/agent-board.py` | The status board. |
+| `tmux/agent-board.sh` | Starts the board. |
+| `tmux/lane-menu.sh` | The jump menu. |
+| `tests/` | The test suite. Plain bash and git. |
+| `install.sh`, `uninstall.sh` | Make and remove the symlinks. |
+| `VERSION` | The version. See [Releases](#releases). |
+
+It works with [`tix`](https://github.com/gitpancake/tix), a terminal ticket board. `wt <slug>` looks for the brief under `$TICKETS_DIR`, and the `p` key in `tix` calls `wt`.
 
 ## What you bring yourself
 
@@ -244,13 +293,46 @@ If you have none of these, a lane still gets its own copy of the code, its
 branch, its tab colour and its row on the board, and the agent does what it can
 from the ticket alone.
 
-## Non-goals
+What this repo is not: a prompt library, a ticket system, or a Windows tool.
 
-- Not a prompt library. No slash commands, skills, or subagents
-  here — those belong in your own agent config.
-- Not a ticket system. See `tix`.
-- Not a windows-native tool. macOS + Linux only.
+## Contributing
 
-## License
+Pull requests are welcome. A few rules keep the pieces working together:
 
-MIT.
+- **Hooks are the only writers of the state file.** The exceptions are the agent's own last calls: `lane-pause.sh`, `lane-done.sh` and `lane-handoff.sh`.
+- **A new state needs a home everywhere.** Add it to `share/agent-state-vocab.md` and `share/state-codes.sh`, give it a class in `lane_class` in `share/lane-windows.sh`, and update each reader.
+- **Bash 3.2.** The spawner, the cleaner, the hooks and the lane scripts must run on the bash that ships with macOS. Only the board is Python.
+- **Hooks must be fast.** They run on every tool call.
+- **Do not change what an existing `wt` flag means.** Adding a flag is fine.
+
+Run `./install.sh` and then `tests/run.sh` after you touch `bin/`, `scripts/` or `hooks/`. `CLAUDE.md` has the full list of invariants.
+
+## Releases
+
+Versions follow [semantic versioning](https://semver.org/). The one line in the `VERSION` file is the source of truth.
+
+To cut a release:
+
+1. On a branch, change the number in `VERSION`.
+2. Open a pull request with that change and merge it.
+
+When the new version lands on `main` and CI passes, the workflow creates the `v0.2.0` tag and a GitHub release. The release notes list every pull request merged since the last release. If the version did not change, nothing happens. Nobody pushes a tag by hand.
+
+A release is a named point in history. Installing is still a `git clone`, and a clone of `main` gets you whatever is newest.
+
+All releases are on the [releases page](https://github.com/gitpancake/wt-lanes/releases).
+
+## Tests
+
+```bash
+./install.sh        # the tests call the scripts through their installed paths
+tests/run.sh        # whole suite; plain bash + git, no bats needed
+```
+
+Each `tests/test-*.sh` file also runs alone. The suite covers the plan parser, how `wt` resolves slugs, ticket ids, epics and moved briefs, the dry-run spawn, the safety checks in `wt-gc`, and the lane scripts and hooks. tmux is stubbed, so no server is needed.
+
+CI runs the same two commands on macOS for every push to `main` and every pull request, in `.github/workflows/ci.yml`.
+
+## Licence
+
+MIT. See [`LICENSE`](LICENSE).
