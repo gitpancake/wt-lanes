@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced only by wt after resolution. One foreground turn, no respawn.
+# Sourced only by wt after resolution. One supervised turn, no respawn.
 umask 077
 reject() { echo "wt: $*" >&2; exit 1; }
 for tool in codex jq; do
@@ -36,14 +36,14 @@ max=${WT_MAX_LANES:-10}
 [[ "$max" =~ ^(0|[1-9][0-9]*)$ ]] || reject "invalid lane limit"
 session=""
 uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-state_files=(.claude/agent-state .claude/agent-pid .claude/codex-lane .claude/tmux-paint)
+state_files=(.claude/agent-state .claude/agent-pid .claude/codex-lane .claude/tmux-paint .claude/tmux-window .claude/parent-cwd)
 check_lane() {
   [[ -d "$lane" && ! -L "$lane" && ! -L "$meta" && -f "$lane/.git" &&
      "$(git -C "$lane" branch --show-current)" == "$branch" &&
      "$(git -C "$lane" rev-parse --show-toplevel)" == "$lane" ]] || reject "wrong worktree or branch"
   local file
   [[ -z "$(git -C "$lane" ls-files -- "${state_files[@]}")" ]] || reject "tracked lane state"
-  for file in codex-lane agent-state agent-pid tmux-paint; do
+  for file in codex-lane agent-state agent-pid tmux-paint tmux-window parent-cwd; do
     [[ ! -L "$meta/$file" ]] || reject "unsafe state path"
   done
   private="$(git -C "$lane" rev-parse --absolute-git-dir)/wt-codex"
@@ -76,6 +76,33 @@ for action in exec 'exec resume'; do
 done
 [[ "$help" == *SESSION_ID* ]] || reject "missing explicit resume support"
 
+# Start the supervisor itself in the invoking session. Recheck ownership under
+# the lock in the pane, since two callers may race after this preview.
+if [[ -n "${TMUX:-}" && "${WT_CODEX_FOREGROUND:-}" != 1 ]]; then
+  check_owner
+  [[ -n "${TMUX_PANE:-}" ]] || reject "missing invoking pane"
+  target=$(tmux display-message -p -t "$TMUX_PANE" '#{session_id}') ||
+    reject "cannot resolve invoking tmux session"
+  [[ "$target" =~ ^[$][0-9]+$ ]] || reject "invalid tmux session"
+  launcher=$0
+  [[ "$launcher" == /* ]] || launcher="$PWD/$launcher"
+  launch=(--type "$type_prefix")
+  if [[ "$mode" == resume ]]; then launch+=(--resume); else launch+=(--base "$base"); fi
+  env_args=(-e "CODEX_HOME=${CODEX_HOME:-$HOME/.codex}")
+  for key in HOME PATH TICKETS_DIR WT_ROOTS WT_MAX_LANES; do
+    env_args+=(-e "$key=${!key-}")
+  done
+  pane=$(tmux new-window -d -P -F '#{pane_id}' -t "$target:" -n "$ticket" -c "$repo" \
+    "${env_args[@]}" -e WT_AGENT=codex -e WT_CODEX_FOREGROUND=1 -e WT_BASE= \
+    -e WT_AGENT_CMD= -e WT_DRY_RUN= /bin/bash -c '
+      tmux set-option -p -t "$TMUX_PANE" remain-on-exit on || exit 1
+      export WT_CODEX_PANE="$TMUX_PANE"
+      exec "$@"
+    ' wt "$launcher" "${launch[@]}" "$ticket") || reject "cannot open tmux window"
+  echo "wt: launched $ticket in tmux pane $pane"
+  exit 0
+fi
+
 # Serialize admission only. No lock or polling while other turns run.
 lock="$HOME/.claude/wt-codex-start"
 for ((attempt=0; ; attempt++)); do
@@ -97,6 +124,10 @@ else
   args+=(--json -)
 fi
 cd "$lane"
+if [[ -n "${WT_CODEX_PANE:-}" && "$WT_CODEX_PANE" == "${TMUX_PANE:-}" ]]; then
+  printf '%s\n' "$ticket" > "$meta/tmux-window"
+  printf '%s\n' "$repo" > "$meta/parent-cwd"
+fi
 state() {
   printf '%s\n' "$1" > "$meta/agent-state"
   echo "$1"
@@ -149,6 +180,9 @@ while IFS= read -r event; do
         fi
         started=yes
       fi ;;
+    command) echo "Running command" ;;
+    edit) echo "Editing files" ;;
+    tool) echo "Using tool" ;;
     WT_*) result=${event#WT_} ;;
     complete) complete=yes ;;
     *) failed=yes ;;
@@ -156,6 +190,11 @@ while IFS= read -r event; do
 done < <(jq --unbuffered -r '
   if .type=="thread.started" then
     if (.thread_id|test("^[a-f0-9-]{36}$")) then "thread:"+.thread_id else "failed" end
+  elif .type=="item.started" then
+    if .item.type=="command_execution" then "command"
+    elif .item.type=="file_change" then "edit"
+    elif .item.type=="mcp_tool_call" then "tool"
+    else empty end
   elif .type=="turn.completed" then "complete"
   elif .type=="turn.failed" or .type=="error" then "failed"
   elif .type=="item.completed" and .item.type=="agent_message" then
@@ -172,7 +211,11 @@ if [[ "$rc" != 0 || "$failed" == yes || "$started" != yes || "$complete" != yes 
 fi
 case "$result" in
   DONE) state DONE ;;
-  APPROVAL) state "WAITING:input:Codex approval required"; exit 2 ;;
+  APPROVAL)
+    state "WAITING:input:Codex approval required"
+    echo "Inspect the request locally. After resolving it, resume from the original checkout:"
+    printf 'WT_AGENT=codex wt --type %q --resume %q\n' "$type_prefix" "$ticket"
+    exit 2 ;;
   REVIEW) state "WAITING:review:Codex review required"; exit 2 ;;
   *) state "WAITING:verify:Codex evidence required"; exit 2 ;;
 esac
