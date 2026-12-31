@@ -176,7 +176,10 @@ WT_AGENT=codex wt --resume TEAM-123
 ```
 
 Each command runs one foreground turn under the installed Codex configuration.
-The default branch for TEAM-123 is `feature/team-123`. Repeat any custom
+The checkout uses the same brief slug as Claude and Pye, so each client
+reserves the same directory for that ticket. Keep the brief filename and
+slug stable until cleanup. The default branch for TEAM-123 is
+`feature/team-123`. Repeat any custom
 `--type` on resume. Keep the project under `WT_ROOTS` for board discovery and
 cross-project counting. Dry run checks executable presence. Launch also
 checks JSON execution and explicit session resume support before checkout.
@@ -204,8 +207,16 @@ and fetch disabled were 93 ms for the previous Claude launcher, 97 ms for
 Claude and 114 ms for Codex. These measurements exclude model startup.
 The foreground shell streams one client through jq with no periodic checks
 or added idle processes after exit. The fake-client test covers two concurrent
-tickets, interrupted execution and explicit recovery. Live canary and mixed
-client behavior still require supervised verification.
+tickets, interrupted execution and explicit recovery. Separate simulated Claude and
+Pye clients respected the reserved checkout and the shared concurrency cap.
+
+A supervised disposable Codex CLI 0.180.0 run reached the approval marker
+in 8.2 seconds. An explicit resume ran the approved local check and reached
+DONE in 11.1 seconds with the same session binding. The supervisor had two
+direct children at peak and none after exit. No tracked files changed.
+To reproduce, use an isolated fixture with a known check, ask the client to
+stop for approval first, then authorize that check in the brief and resume.
+Independently verify its outcome before removing the disposable worktree.
 
 ## Configuration
 

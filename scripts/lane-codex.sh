@@ -21,7 +21,9 @@ expected="**Repository** ${repo##*/}"
 [[ "$project" == "$expected" || ( "$project" == "$expected"* && "${project#"$expected"}" =~ $pilot ) ]] ||
   reject "brief repository mismatch"
 [[ ! -L "$repo/.claude" && ! -L "$wt_dir" ]] || reject "unsafe worktree root"
-lane="$wt_dir/$ticket_lower"
+# All clients must reserve the same path even for a filename-based slug.
+[[ "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || reject "invalid brief slug"
+lane="$wt_dir/$slug"
 branch="$type_prefix/$ticket_lower"
 meta="$lane/.claude"
 if [[ "$mode" == resume ]]; then
@@ -65,7 +67,7 @@ check_owner() {
 echo "Codex $mode $ticket in ${repo##*/} on $branch from $base"
 if [[ "${WT_DRY_RUN:-}" == 1 ]]; then
   check_owner
-  echo "wt[dry-run]: $ticket_lower under .claude/worktrees"
+  echo "wt[dry-run]: $slug under .claude/worktrees"
   exit 0
 fi
 for action in exec 'exec resume'; do

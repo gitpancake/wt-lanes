@@ -13,6 +13,8 @@ git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 for id in 1 2 3; do
   printf -- '---\nlinear: TEAM-%s\nstatus: approved\n---\n**Repository** repo\n' "$id" > "$TICKETS_DIR/$id.md"
 done
+# Keep another pilot-format brief for the full launch and resume path.
+printf -- '---\nlinear: TEAM-1\nstatus: approved\n---\n**Repository** repo · **Pilot step** 7 (R2)\n' > "$TICKETS_DIR/1.md"
 printf -- '---\nlinear: TEAM-4\nstatus: in-progress\n---\n**Repository** repo · **Pilot step** 7 (R2)\n' > "$TICKETS_DIR/4.md"
 cat > "$TEST_TMP/bin/codex" <<'CLIENT'
 #!/usr/bin/env bash
@@ -40,27 +42,59 @@ WT_DRY_RUN=1 "$wt" TEAM-1 || fail dry resolve
 [[ ! -e "$HOME/calls" && ! -e .claude ]] || fail dry mutation
 WT_DRY_RUN=1 "$wt" TEAM-4
 assert_rc "pilot step metadata" "$?" 0
+git worktree add -q -b feature/brief .claude/worktrees/4
+out=$(WT_DRY_RUN=1 "$wt" TEAM-4 2>&1)
+assert_contains "existing brief checkout blocks Codex" "$out" "worktree already exists"
 echo '**Repository** repo' >> "$TICKETS_DIR/4.md"
 WT_DRY_RUN=1 "$wt" TEAM-4
 assert_rc "ambiguous repository" "$?" 1
 OLD=1 "$wt" TEAM-1 && fail missing capability
-assert_no_dir "missing capability before checkout" .claude
+assert_no_dir "missing capability before checkout" .claude/worktrees/1
 git branch feature/team-3
 "$wt" TEAM-3 && fail branch collision
 mkfifo "$HOME/hold"
 HOLD="$HOME/hold" "$wt" TEAM-1 > "$HOME/log" 2>&1 &
 runner=$!
-lane=.claude/worktrees/team-1/.claude
+lane=.claude/worktrees/1/.claude
 for ((i=0;i<100;i++)); do
-  [[ -f "$HOME/team-1" ]] && break
+  [[ -f "$HOME/1" ]] && break
   sleep 0.05
 done
+assert_eq "ticket branch under brief slug" "$(git -C "$lane" branch --show-current)" feature/team-1
 assert_eq "running" "$(cat "$lane/agent-state")" ACTIVE
+# Other clients must respect both the live cap and the reserved checkout.
+for agent in claude pye; do
+  out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 "$wt" TEAM-1 2>&1)
+  assert_contains "$agent respects Codex ownership" "$out" "reserved Codex worktree"
+  out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 WT_MAX_LANES=1 "$wt" other 2>&1)
+  assert_contains "$agent counts live Codex" "$out" "lane cap hit"
+  out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 "$wt" other 2>&1)
+  assert_contains "$agent can plan another checkout" "$out" "would spawn lane"
+  assert_not_contains "$agent receives no Codex flags" "$out" "--json"
+done
+# A separate simulated client also counts toward Codex admission.
+for name in claude pi; do
+  other="$PWD/.claude/worktrees/other-$name"
+  git worktree add -q -b "feature/other-$name" "$other"
+  mkdir -p "$other/.claude"
+  ln -s "$(command -v bash)" "$TEST_TMP/bin/$name"
+  mkfifo "$HOME/hold-$name"
+  "$TEST_TMP/bin/$name" -c 'echo $$ > "$1/agent-pid"; read -r _ < "$2"' _ "$other/.claude" "$HOME/hold-$name" &
+  other_pid=$!
+  for ((i=0;i<100;i++)); do
+    [[ -s "$other/.claude/agent-pid" ]] && break
+    sleep 0.05
+  done
+  out=$(WT_DRY_RUN=1 WT_MAX_LANES=2 "$wt" TEAM-2 2>&1)
+  assert_contains "Codex counts live $name" "$out" "lane cap hit"
+  kill -TERM "$other_pid"
+  wait "$other_pid" 2>/dev/null || true
+done
 "$wt" --resume TEAM-1 && fail duplicate owner
 WT_MAX_LANES=1 "$wt" TEAM-2 && fail lane cap
 RESULT=APPROVAL "$wt" TEAM-2
 assert_rc "parallel approval" "$?" 2
-assert_eq "waiting" "$(cat .claude/worktrees/team-2/.claude/agent-state)" "WAITING:input:Codex approval required"
+assert_eq "waiting" "$(cat .claude/worktrees/2/.claude/agent-state)" "WAITING:input:Codex approval required"
 kill -TERM "$runner"
 wait "$runner"
 assert_eq "interrupted" "$(cat "$lane/agent-state")" "WAITING:input:Codex interrupted"
@@ -74,7 +108,7 @@ assert_eq "missing evidence" "$(cat "$lane/agent-state")" "WAITING:verify:Codex 
 "$wt" --resume TEAM-1
 assert_eq "completed" "$(cat "$lane/agent-state")" DONE
 first=$(git -C "$lane" rev-parse --absolute-git-dir)
-second=$(git -C .claude/worktrees/team-2 rev-parse --absolute-git-dir)
+second=$(git -C .claude/worktrees/2 rev-parse --absolute-git-dir)
 cp "$second/wt-codex/thread" "$first/wt-codex/thread"
 "$wt" --resume TEAM-1 && fail wrong session
 git -C "$lane" switch -qc changed
@@ -84,9 +118,9 @@ git add -f .claude/agent-state
 git -c user.email=t@t -c user.name=t commit -qm tracked
 "$wt" --type fix TEAM-3
 assert_rc "tracked scratch rejected" "$?" 1
-assert_no_dir "no checkout with tracked state" .claude/worktrees/team-3
-git -C .claude/worktrees/team-2 add -f .claude/agent-state
+assert_no_dir "no checkout with tracked state" .claude/worktrees/3
+git -C .claude/worktrees/2 add -f .claude/agent-state
 "$wt" --resume TEAM-2
 assert_rc "tracked state stops resume" "$?" 1
-assert_eq "tracked state preserved" "$(cat .claude/worktrees/team-2/.claude/agent-state)" "WAITING:input:Codex approval required"
+assert_eq "tracked state preserved" "$(cat .claude/worktrees/2/.claude/agent-state)" "WAITING:input:Codex approval required"
 finish
