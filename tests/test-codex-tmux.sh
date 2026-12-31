@@ -14,11 +14,13 @@ git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 printf -- '---\nlinear: TEAM-8\nstatus: approved\n---\n**Repository** repo\n' > "$TICKETS_DIR/demo.md"
 cat > "$TEST_TMP/bin/codex" <<'CLIENT'
 #!/usr/bin/env bash
-if [[ "$*" == *--help ]]; then echo '--json SESSION_ID'; exit 0; fi
+if [[ "$*" == *--help ]]; then echo '--json SESSION_ID --sandbox workspace-write'; exit 0; fi
 cat >/dev/null
 echo '{"type":"thread.started","thread_id":"00000000-0000-0000-0000-000000000008"}'
 echo '{"type":"item.started","item":{"type":"command_execution","command":"PRIVATE"}}'
-if [[ "$2" == resume ]]; then
+if [[ "$*" == *resume* ]]; then
+  [[ "$*" == "exec --sandbox workspace-write resume "* ]] || exit 12
+  [[ ! -d node_modules ]] || exit 13
   echo '{"type":"item.completed","item":{"type":"agent_message","text":"WT_DONE"}}'
 else
   echo '{"type":"item.completed","item":{"type":"agent_message","text":"PRIVATE\nWT_APPROVAL"}}'
@@ -54,13 +56,13 @@ assert_not_contains 'no private contents' "$out" PRIVATE
 assert_eq 'board label' "$(cat .claude/worktrees/demo/.claude/tmux-window)" TEAM-8
 assert_eq 'focus preserved' "$(tmux display-message -p -t here: '#{window_name}')" cockpit
 assert_eq 'other session untouched' "$(tmux list-windows -t other | wc -l | tr -d ' ')" 1
-"$wt" --resume TEAM-8 || exit 1
+"$wt" --implement --resume TEAM-8 || exit 1
 next=$(tmux list-panes -s -t here -F '#{window_name} #{pane_id}' | awk -v prev="$pane" '$1=="TEAM-8" && $2!=prev{print $2}')
 [[ -n "$next" ]] && wait_for_exit "$next" || exit 1
 assert_contains 'resume visible' "$(tmux capture-pane -p -t "$next")" DONE
 assert_eq 'retained first pane' "$(tmux display-message -p -t "$pane" '#{pane_dead}')" 1
 assert_eq 'no idle worker' "$(tmux display-message -p -t "$next" '#{pane_dead}')" 1
-out=$(WT_CODEX_FOREGROUND=1 "$wt" --resume TEAM-8)
+out=$(WT_CODEX_FOREGROUND=1 "$wt" --implement --resume TEAM-8)
 assert_contains 'explicit foreground waits for completion' "$out" DONE
 assert_eq 'foreground creates no window' "$(tmux list-windows -t here -F '#{window_id}' | wc -l | tr -d ' ')" 3
 finish

@@ -2,7 +2,7 @@
 # wt — spin up a worktree lane in one command.
 #
 # Usage:
-#   WT_AGENT=codex wt [--resume] TEAM-123          # one supervised turn, new window in tmux
+#   WT_AGENT=codex wt [--implement] [--resume] TEAM-123          # one supervised turn, new window in tmux
 #   wt [--type <prefix>] <task-slug-or-ticket>     # single lane (default)
 #   wt --branch <name> [--type ...] <slug>         # single lane on an existing branch (e.g. a PR head)
 #   wt --base <ref> [--type ...] <slug>            # base the new lane branch on <ref> (default: origin default branch)
@@ -76,12 +76,16 @@ source "$HOME/.claude/lane-dirs.sh"
 # ---- arg parse -------------------------------------------------------------
 
 mode="single"
+implement=0
 type_prefix="${WT_TYPE:-feature}"
 branch_override=""
 base_override="${WT_BASE:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --implement)
+      [[ "${WT_AGENT:-}" == codex ]] || { echo "wt: --implement requires WT_AGENT=codex" >&2; exit 1; }
+      implement=1; shift ;;
     --resume) mode="resume"; shift ;;
     --dag)     mode="dag";     shift ;;
     --resolve) mode="resolve"; shift ;;

@@ -167,13 +167,27 @@ verify the local base first. The runner skips fetch, dependency installation,
 ticket sync, automatic handoff and cleanup.
 
 ```bash
-WT_AGENT=codex WT_DRY_RUN=1 wt --base main TEAM-123
-WT_AGENT=codex wt --base main TEAM-123
+WT_AGENT=codex WT_DRY_RUN=1 wt --implement --base main TEAM-123
+WT_AGENT=codex wt --implement --base main TEAM-123
 # In the same tmux session, or a second terminal outside tmux
-WT_AGENT=codex wt --base main TEAM-124
+WT_AGENT=codex wt --implement --base main TEAM-124
 # After inspecting the stop and resolving any blocker
-WT_AGENT=codex wt --resume TEAM-123
+WT_AGENT=codex wt --implement --resume TEAM-123
 ```
+
+Use `--implement` for an approved editing turn. The runner selects the
+native `workspace-write` sandbox from inside the verified worktree.
+Repeat the flag on explicit resume. Omit it to leave sandbox selection to
+Codex and its session settings. Neither form changes tool approvals or
+global configuration. A preview shows the requested mode without writing
+files. Actual launches check CLI support before creating the worktree.
+
+For a root `package.json`, implementation turns prepare writable
+`.vite`, `.vite-temp` and `.vitest-cache` directories under the lane’s
+`node_modules`. Node can still find packages installed in the parent. The launcher
+does not install, copy or link packages. It refuses symlinks at these
+cache paths or at the lane's `node_modules` directory. Inspect an existing
+link before proceeding. Other tools may require their own cache settings.
 
 In tmux each launch or resume opens a ticket-named window in the calling
 session and keeps focus on the current window. The launcher returns after
@@ -201,7 +215,7 @@ approval, interruption, failure, missing evidence and review. Exit 2 means
 attention required, exit 1 indicates failure, and interrupted clients return
 a signal status. DONE requires a clean turn and a completion marker from the
 client. These are model reports. Independently review changes and checks
-before shipping. The launcher leaves sandbox and tool policy to Codex.
+before shipping. Codex enforces the selected sandbox and tool policy.
 It discards raw client output, retaining a session binding in the worktree's
 private Git directory. Normal Codex history settings still apply.
 
