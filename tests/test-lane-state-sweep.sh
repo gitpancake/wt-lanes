@@ -36,8 +36,28 @@ sweep_with() {  # head|other|fail -> resulting state
 }
 
 assert_eq "sweep: merged PR with the lane head sha resolves DONE" "$(sweep_with head)" "DONE"
+assert_eq "merged delivery" "$(cut -f4 "$lane/.git/wt-lifecycle")" merged
+assert_eq "merged evidence" "$(cut -f5 "$lane/.git/wt-lifecycle")" "$(git -C "$lane" rev-parse HEAD)"
 assert_eq "sweep: merged PR with another head sha resolves IDLE" "$(sweep_with other)" "IDLE"
 assert_eq "sweep: gh failure resolves IDLE" "$(sweep_with fail)" "IDLE"
+
+sweep_local() {
+  HOME="$sweep_home" PATH="$sweep_bin:$PATH" WT_ROOTS="$TEST_TMP/code" bash "$SWEEP" --no-pr >/dev/null
+}
+for transient in ACTIVE RUNNING WAITING WAITING:input; do
+  echo "$transient" > "$lane/.claude/agent-state"
+  echo 99999999 > "$lane/.claude/agent-pid"
+  sweep_local
+  assert_eq "dead pid repairs $transient" "$(cat "$lane/.claude/agent-state")" IDLE
+done
+echo ACTIVE > "$lane/.claude/agent-state"
+touch -t 200001010000 "$lane/.claude/agent-state"
+sweep_local
+assert_eq "missing pid repairs old transient" "$(cat "$lane/.claude/agent-state")" IDLE
+echo WAITING:review:pending > "$lane/.claude/agent-state"
+touch -t 200001010000 "$lane/.claude/agent-state"
+sweep_local
+assert_eq "tagged pause survives sweep" "$(cat "$lane/.claude/agent-state")" WAITING:review:pending
 
 cat > "$sweep_bin/stat" <<'GNU'
 #!/usr/bin/env bash

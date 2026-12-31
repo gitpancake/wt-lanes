@@ -61,9 +61,26 @@ dir="$CLAUDE_PROJECT_DIR"
 [[ ! -f "$dir/.claude/codex-lane" ]] || { echo "Codex requires explicit wt --resume" >&2; exit 1; }
 mkdir -p "$dir/.claude"
 state_file="$dir/.claude/agent-state"
-# Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.
-tmp="$state_file.tmp.$$"
-printf 'HANDOFF:%s\n' "$doc" > "$tmp" && mv -f "$tmp" "$state_file"
+doc_file="$dir/.claude/handoff-doc"
+record_handoff() {
+  if [[ "$1" == delayed ]]; then
+    [[ -f "$doc_file" && "$(<"$doc_file")" == "$doc" ]] || return 1
+    [[ -f "$meta/agent-pid" && "$(<"$meta/agent-pid")" == "$lane_pid" ]] || return 1
+  else
+    lane_replace "$doc_file" "$doc" || return 1
+  fi
+  lane_record "HANDOFF:$doc"
+}
+managed=false
+if [[ -n "${WT_RUN_ID:-}" && "$dir" == */.claude/worktrees/* ]]; then
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
+  managed=true
+  lane_locked "$dir" "${WT_STATE_DIR:?}" "$WT_RUN_ID" record_handoff initial || exit 1
+else
+  # Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.
+  tmp="$state_file.tmp.$$"
+  printf 'HANDOFF:%s\n' "$doc" > "$tmp" && mv -f "$tmp" "$state_file"
+fi
 "$HOME/.claude/scripts/lane-paint.sh" "$dir" 2>/dev/null || true
 
 case "$dir" in
@@ -79,9 +96,10 @@ esac
 # the tmux window) instead of respawning. One writer (here), one consumer
 # (lane-run, which deletes it before respawning); lane-done/lane-pause clear
 # it so a later deliberate final call always wins over a stale handoff.
-doc_file="$dir/.claude/handoff-doc"
-doc_tmp="$doc_file.tmp.$$"
-printf '%s\n' "$doc" > "$doc_tmp" && mv -f "$doc_tmp" "$doc_file"
+if ! "$managed"; then
+  doc_tmp="$doc_file.tmp.$$"
+  printf '%s\n' "$doc" > "$doc_tmp" && mv -f "$doc_tmp" "$doc_file"
+fi
 
 lane_pid=$(tr -d ' \n' < "$dir/.claude/agent-pid" 2>/dev/null || true)
 if [[ -z "$lane_pid" || "$lane_pid" == *[!0-9]* ]]; then
@@ -105,8 +123,12 @@ grace=${WT_HANDOFF_KILL_GRACE:-20}
   [[ -f "$doc_file" ]] || exit 0
   # Re-assert HANDOFF so the board shows the truth while the runner recycles
   # (the respawn itself keys off the sentinel, immune to hook clobbers).
-  retmp="$state_file.tmp.handoff.$$"
-  printf 'HANDOFF:%s\n' "$doc" > "$retmp" && mv -f "$retmp" "$state_file"
+  if "$managed"; then
+    lane_locked "$dir" "$WT_STATE_DIR" "$WT_RUN_ID" record_handoff delayed || exit 0
+  else
+    retmp="$state_file.tmp.handoff.$$"
+    printf 'HANDOFF:%s\n' "$doc" > "$retmp" && mv -f "$retmp" "$state_file"
+  fi
   kill -TERM "$lane_pid" 2>/dev/null
   for _ in 1 2 3 4 5; do
     kill -0 "$lane_pid" 2>/dev/null || exit 0

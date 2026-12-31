@@ -12,7 +12,7 @@ of your way.
 Python port of the original bash board — same row format, priorities, and
 sentinel contracts (.claude/tmux-window, .claude/parent-cwd,
 .claude/agent-pid). Render flow: collect sessions -> enumerate lanes ->
-reap stale states -> render LANES (parents, then nested children) ->
+classify stale states -> render LANES (parents, then nested children) ->
 render COCKPIT.
 """
 
@@ -130,9 +130,6 @@ def tail_lines(path, max_bytes=512 * 1024):
 
 # ---- tmux label resolution ---------------------------------------------------
 
-if os.environ.get("TMUX") and os.environ.get("TMUX_PANE") and os.environ.get("AGENT_BOARD_WINDOW_NAME"):
-    run(["tmux", "rename-window", "-t", os.environ["TMUX_PANE"], os.environ["AGENT_BOARD_WINDOW_NAME"]])
-
 PANE_MAP = {}
 for _line in run(["tmux", "list-panes", "-a", "-F", "#{pane_pid}|#{window_name}"]).splitlines():
     _pid, _, _win = _line.partition("|")
@@ -179,7 +176,7 @@ def extract_ctx_tokens(line):
 
 
 def ctx_from_jsonl(jsonl, cache_file):
-    """Tokens from the last usage block, cached by mtime+size so 2s ticks
+    """Tokens from the last usage block, reading existing caches by mtime+size so 2s ticks
     stay cheap. Cache format matches the old bash board: mtime:size:tokens."""
     try:
         st = os.stat(jsonl)
@@ -197,11 +194,6 @@ def ctx_from_jsonl(jsonl, cache_file):
         if '"usage"' in line:
             tokens = extract_ctx_tokens(line)
             break
-    try:
-        Path(cache_file).parent.mkdir(parents=True, exist_ok=True)
-        Path(cache_file).write_text(f"{key}:{tokens if tokens is not None else 0}\n")
-    except OSError:
-        pass
     return tokens
 
 
@@ -338,7 +330,7 @@ def collect_sessions():
             pid = int(parts[0])
         except ValueError:
             continue
-        lsof = run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"])
+        lsof = run(["lsof", "-nP", "-a", "-p", str(pid), "-d", "cwd", "-Fn"])
         cwd = next((l[1:] for l in lsof.splitlines() if l.startswith("n")), "")
         cwd = os.path.realpath(cwd) if cwd else ""
         sess = pi_by_cwd.get(cwd)
@@ -411,7 +403,7 @@ def session_pid_state(cwd, pid):
 
 
 def lane_owners(lanes):
-    """One shell per board refresh. A failed inspection never authorizes a reap."""
+    """One shell per board refresh. A failed inspection keeps the recorded state."""
     helper = Path(__file__).resolve().parents[1] / "share" / "lane-dirs.sh"
     script = """
         source "$1" || exit 1
@@ -424,26 +416,6 @@ def lane_owners(lanes):
     if len(rows) != len(lanes):
         return dict.fromkeys(lanes, "unknown")
     return dict(zip(lanes, rows))
-
-
-def heal_stale_state(state_file, pid_file, state_mtime):
-    """The hook writer exited without firing Stop (terminal close, kill,
-    crash). Reset to IDLE but preserve mtime so the hide-idle threshold
-    measures from when the lane actually went quiet."""
-    try:
-        tmp = state_file + ".tmp"
-        with open(tmp, "w") as f:
-            f.write("IDLE\n")
-        os.replace(tmp, state_file)
-        os.utime(state_file, (state_mtime, state_mtime))
-    except OSError:
-        pass
-    try:
-        # Keep paired records together for the next admission check.
-        if not os.path.lexists(os.path.join(os.path.dirname(pid_file), "agent-owner")):
-            os.remove(pid_file)
-    except OSError:
-        pass
 
 
 def lane_row_from_state_file(state_file, lane_dir, owner=None):
@@ -482,7 +454,6 @@ def lane_row_from_state_file(state_file, lane_dir, owner=None):
         is_stale = owner == "vacant" and (os.path.exists(pid_file) or age > STALE_AFTER_SECS)
 
     if is_stale:
-        heal_stale_state(state_file, pid_file, state_mtime)
         state, color, prio = "IDLE", DIM, 5
     else:
         if state.startswith("W:"):

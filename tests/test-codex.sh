@@ -5,6 +5,8 @@ export WT_AGENT=codex PATH="$TEST_TMP/bin:$PATH"
 unset WT_MAX_LANES WT_AGENT_CMD WT_DRY_RUN WT_BASE WT_TYPE WT_DAG TMUX
 mkdir -p "$HOME/.claude/scripts" "$TICKETS_DIR" "$TEST_TMP/bin"
 cp "$REPO_DIR/share/"{agent-select,lane-dirs}.sh "$HOME/.claude/"
+mkdir -p "$HOME/.claude/share"
+cp "$REPO_DIR/share/lane-state.sh" "$HOME/.claude/share/"
 cp "$REPO_DIR/scripts/lane-codex.sh" "$HOME/.claude/scripts/"
 wt="$REPO_DIR/bin/wt"
 git init -q -b main "$TEST_TMP/repo"
@@ -113,18 +115,24 @@ WT_MAX_LANES=1 "$wt" TEAM-2 && fail lane cap
 RESULT=APPROVAL "$wt" TEAM-2
 assert_rc "parallel approval" "$?" 2
 assert_eq "waiting" "$(cat .claude/worktrees/2/.claude/agent-state)" "WAITING:input:Codex approval required"
+record="$(git -C "$lane" rev-parse --absolute-git-dir)/wt-lifecycle"
+assert_eq "approval evidence" "$(cut -f5 "$(git -C .claude/worktrees/2 rev-parse --absolute-git-dir)/wt-lifecycle")" approval
 kill -TERM "$runner"
 wait "$runner"
 assert_eq "interrupted" "$(cat "$lane/agent-state")" "WAITING:input:Codex interrupted"
+assert_eq "interruption independent of input tag" "$(cut -f2 "$record")" interrupted
+assert_no_dir "interrupted supervisor releases lifecycle lock" "$record.lock"
 assert_not_contains "no private output" "$(cat "$HOME/log")" PRIVATE
 RC=1 "$wt" --resume TEAM-1
 assert_eq "failed" "$(cat "$lane/agent-state")" "WAITING:verify:Codex failed"
 RESULT=REVIEW "$wt" --resume TEAM-1
 assert_eq "review" "$(cat "$lane/agent-state")" "WAITING:review:Codex review required"
+assert_eq "review code" "$(cut -f3 "$record")" review
 RESULT=UNKNOWN "$wt" --resume TEAM-1
 assert_eq "missing evidence" "$(cat "$lane/agent-state")" "WAITING:verify:Codex evidence required"
 "$wt" --resume TEAM-1
 assert_eq "completed" "$(cat "$lane/agent-state")" DONE
+assert_eq "local completion has no delivery claim" "$(cut -f2-5 "$record")" $'done\t-\tunknown\tturn-completed'
 first=$(git -C "$lane" rev-parse --absolute-git-dir)
 second=$(git -C .claude/worktrees/2 rev-parse --absolute-git-dir)
 cp "$second/wt-codex/thread" "$first/wt-codex/thread"

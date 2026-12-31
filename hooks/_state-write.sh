@@ -12,7 +12,7 @@
 #   sessions/ files into every repo you work in.
 #
 # All writes are atomic (tmp + mv): state files have multiple writers (hooks,
-# precheck worker, lane-done, the board's stale reap) and readers tail them on
+# precheck worker, lane-done, the stale sweep) and readers tail them on
 # a 2s tick.
 #
 # Usage in a hook:
@@ -65,6 +65,23 @@ _prune_dead_sessions() {
   done
 }
 
+_lane_hook_owner() {
+  if [[ -n "$claude_pid" ]]; then
+    if declare -F lane_owner_record >/dev/null; then
+      adapter=$(lane_adapter "${agent#* }") || return 1
+      record=$(lane_owner_record "$dir" "$adapter" "$claude_pid" "${WT_RUN_ID:-}") || return 1
+      _atomic_write "$dir/.claude/agent-owner" "$record"
+    fi
+    _atomic_write "$dir/.claude/agent-pid" "$claude_pid"
+    mkdir -p "$dir/.claude/sessions"
+    _atomic_write "$dir/.claude/sessions/$claude_pid" "$state"
+  fi
+}
+
+_lane_hook_write() {
+  lane_record "$state" && _lane_hook_owner
+}
+
 write_state() {
   local state=$1
   local dir="${CLAUDE_PROJECT_DIR:-$PWD}"
@@ -88,16 +105,13 @@ write_state() {
   if [[ "$dir" == */.claude/worktrees/* ]]; then
     [[ ! -e "$dir/.claude/codex-lane" ]] || return 0
     mkdir -p "$dir/.claude"
-    _atomic_write "$dir/.claude/agent-state" "$state"
-    if [[ -n "$claude_pid" ]]; then
-      if declare -F lane_owner_record >/dev/null; then
-        adapter=$(lane_adapter "${agent#* }") || return 1
-        record=$(lane_owner_record "$dir" "$adapter" "$claude_pid") || return 1
-        _atomic_write "$dir/.claude/agent-owner" "$record"
-      fi
-      _atomic_write "$dir/.claude/agent-pid" "$claude_pid"
-      mkdir -p "$dir/.claude/sessions"
-      _atomic_write "$dir/.claude/sessions/$claude_pid" "$state"
+    if [[ -n "${WT_RUN_ID:-}" ]]; then
+      [[ -n "${WT_STATE_DIR:-}" ]] || return 1
+      source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || return 1
+      lane_locked "$dir" "$WT_STATE_DIR" "$WT_RUN_ID" _lane_hook_write || return 1
+    else
+      _atomic_write "$dir/.claude/agent-state" "$state"
+      _lane_hook_owner || return 1
     fi
     type lane_paint_one >/dev/null 2>&1 && lane_paint_one "$dir"
     return 0

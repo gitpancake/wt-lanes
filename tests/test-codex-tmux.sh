@@ -6,6 +6,8 @@ export HOME="$TEST_TMP/home" TICKETS_DIR="$TEST_TMP/ticket files" WT_ROOTS="$TES
 export WT_AGENT=codex PATH="$TEST_TMP/bin:$PATH"
 mkdir -p "$HOME/.claude/scripts" "$TICKETS_DIR" "$TEST_TMP/bin"
 cp "$REPO_DIR/share/"{agent-select,lane-dirs}.sh "$HOME/.claude/"
+mkdir -p "$HOME/.claude/share"
+cp "$REPO_DIR/share/lane-state.sh" "$HOME/.claude/share/"
 cp "$REPO_DIR/scripts/lane-codex.sh" "$HOME/.claude/scripts/"
 wt="$REPO_DIR/bin/wt"
 git init -q -b main "$TEST_TMP/repo"

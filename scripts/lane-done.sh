@@ -35,6 +35,11 @@ refuse_broken_images() {
 $broken"
 }
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
+store=$(lane_state_dir "$dir") || exit 1
+delivery=unknown
+evidence=-
+head_sha=$(git -C "$dir" rev-parse --verify HEAD 2>/dev/null || true)
 command -v gh >/dev/null 2>&1 || refuse "gh is required to verify the PR head, and it is not on PATH"
 
 origin_url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
@@ -45,6 +50,8 @@ if [[ -n "$origin_url" && "$origin_url" != *github.com* ]]; then
     || refuse "the branch has no upstream; push it first"
   [[ "$(git -C "$dir" rev-parse HEAD)" == "$(git -C "$dir" rev-parse "$upstream")" ]] \
     || refuse "HEAD is not pushed to $upstream"
+  delivery=pushed
+  evidence=$head_sha
   printf 'lane-done: skipped the PR checks because there is no GitHub remote; the branch is pushed and the tree is clean\n'
 else
   checks=$(cd "$dir" && gh pr checks 2>&1)
@@ -54,14 +61,19 @@ else
 $checks"
   fi
   refuse_broken_images
+  # Check the PR identity separately. A green result can belong to another head.
+  pr=$(cd "$dir" && gh pr view --json headRefOid,state --jq '[.headRefOid,.state] | @tsv' 2>/dev/null) || pr=""
+  if [[ -n "$head_sha" ]]; then
+    case "$pr" in
+      "$head_sha"$'\t'MERGED) delivery=merged; evidence=$head_sha ;;
+      "$head_sha"$'\t'OPEN) delivery=pushed; evidence=$head_sha ;;
+    esac
+  fi
 fi
 
 mkdir -p "$dir/.claude"
-# Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.
-tmp="$dir/.claude/agent-state.tmp.$$"
-printf 'DONE\n' > "$tmp" && mv -f "$tmp" "$dir/.claude/agent-state"
-# A finished lane must never respawn off an earlier handoff in this session.
-rm -f "$dir/.claude/handoff-doc"
+lane_locked "$dir" "$store" "${WT_RUN_ID:--}" lane_finish DONE "$delivery" "$evidence" \
+  || refuse "run changed or state unavailable"
 
 # Pre-ship review telemetry: the protocol caps reviewer rounds at 3. Surface a
 # breach where the cockpit reads it (stdout + a sidecar /worker-status picks up).

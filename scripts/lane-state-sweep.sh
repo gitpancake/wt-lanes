@@ -22,6 +22,7 @@
 
 set -u
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
 source "$HOME/.claude/lane-windows.sh"
 # Never interpret a missing owner probe in an older install as a vacant lane.
 source "$HOME/.claude/lane-dirs.sh" || exit 1
@@ -30,12 +31,32 @@ if ! declare -F lane_busy_pid >/dev/null; then
   declare -F lane_busy_pid >/dev/null || exit 1
 fi
 
+# Recheck after the optional remote lookup, inside the writer lock.
+repair_lane() {
+  [[ ! -e "$meta/codex-lane" && ! -e "$meta/handoff-doc" &&
+     "$(<"$state_file")" == "$state" && "$(lane_mtime "$state_file")" == "$mtime" ]] || return 1
+  lane_busy_pid "$lane" >/dev/null && return 1
+  phase=closed
+  if [[ "$resolved" == DONE ]]; then
+    [[ "$(git -C "$lane" rev-parse HEAD)" == "$lane_head" ]] || return 1
+    lane_record DONE merged "$lane_head" || return 1
+  else
+    touch -r "$state_file" "$store/wt-lifecycle.lock/age" || return 1
+    lane_record IDLE "" stale interrupted || return 1
+    touch -r "$store/wt-lifecycle.lock/age" "$state_file"
+    rm -f "$store/wt-lifecycle.lock/age"
+  fi
+  rm -f "$meta/tmux-paint"
+  [[ -e "$meta/agent-owner" ]] || rm -f "$meta/agent-pid"
+}
+
+explicit_days=0
 days=7
 dry_run=0
 check_pr=1
 while (( $# )); do
   case "$1" in
-    --days) days=${2:?}; shift 2 ;;
+    --days) explicit_days=1; days=${2:?}; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
     --no-pr) check_pr=0; shift ;;
     *) printf 'usage: lane-state-sweep.sh [--days N] [--dry-run] [--no-pr]\n' >&2; exit 2 ;;
@@ -57,11 +78,22 @@ while read -r -u 3 lane; do
   [[ -f "$state_file" ]] || continue
   scanned=$((scanned + 1))
 
+  store=$(lane_state_dir "$lane") || continue
+  snapshot=$(lane_snapshot "$store") || continue
+  [[ ! -e "$lane/.claude/handoff-doc" ]] || continue
   state=$(head -n1 "$state_file" 2>/dev/null || true)
-  case "$state" in DONE*|"") continue ;; esac
+  case "$state" in DONE*|WAITING:?*:*|HANDOFF*|"") continue ;; esac
 
   mtime=$(lane_mtime "$state_file")
-  (( mtime > cutoff )) && continue
+  # Former board repair: transient states with dead pid or >5m without one.
+  # Keep the longer threshold for PR lookups and explicit --days overrides.
+  recent=0
+  if (( mtime > cutoff )); then
+    [[ "$explicit_days" == 0 ]] || continue
+    case "$state" in ACTIVE*|WAITING*|RUNNING*) ;; *) continue ;; esac
+    [[ -e "$lane/.claude/agent-pid" ]] || (( now - mtime > 300 )) || continue
+    recent=1
+  fi
 
   lane_busy_pid "$lane" >/dev/null && continue
 
@@ -71,7 +103,7 @@ while read -r -u 3 lane; do
   fi
 
   resolved="IDLE"
-  if (( check_pr )) && command -v gh >/dev/null 2>&1; then
+  if (( check_pr && ! recent )) && command -v gh >/dev/null 2>&1; then
     branch=$(git -C "$lane" branch --show-current 2>/dev/null || true)
     if [[ -n "$branch" ]]; then
       lane_head=$(git -C "$lane" rev-parse HEAD 2>/dev/null || true)
@@ -94,11 +126,7 @@ while read -r -u 3 lane; do
     continue
   fi
 
-  lane_busy_pid "$lane" >/dev/null && continue
-  tmp="$state_file.tmp.$$"
-  printf '%s\n' "$resolved" > "$tmp" && mv -f "$tmp" "$state_file"
-  rm -f "$lane/.claude/tmux-paint"
-  [[ -e "$lane/.claude/agent-owner" ]] || rm -f "$lane/.claude/agent-pid"
+  lane_locked "$lane" "$store" "snapshot:$snapshot" repair_lane || continue
   printf '[%s] %s: %s -> %s (%dd stale)\n' \
     "$(date '+%Y-%m-%d %H:%M:%S')" "$lane" "$state" "$resolved" "$age_days" >> "$log_file"
   printf 'swept %-55s %-28s -> %s (%dd)\n' \
