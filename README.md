@@ -244,7 +244,7 @@ slug stable until cleanup. The default branch for TEAM-123 is
 cross-project counting. Dry run checks executable presence. Launch also
 checks JSON execution and explicit session resume support before checkout.
 Use jq 1.6+ and a Codex CLI supporting `exec --json` and
-`exec resume --json SESSION_ID`. Command overrides and DAG mode are rejected.
+`exec resume --json SESSION_ID`. Command overrides are rejected.
 
 The board shows ACTIVE while running. Tagged WAITING states distinguish
 approval, interruption, failure, missing evidence and review. Exit 2 means
@@ -256,6 +256,33 @@ It discards raw client output, retaining a session binding in the worktree's
 private Git directory. Normal Codex history settings still apply.
 
 Unset `WT_AGENT` for new Claude lanes or select `pye`.
+
+### Launch independent epic children
+
+Use the Linear parent ID with an approved local epic. Preview first.
+
+```bash
+WT_AGENT=codex WT_DRY_RUN=1 wt --implement --dag --base main TEAM-100
+WT_AGENT=codex wt --implement --dag --base main TEAM-100
+```
+
+The parent must be approved or in progress locally, open or started in Linear,
+and declare the checkout with `**Repository** repo-name`. Every child needs a
+numbered local brief with its Linear ID. Only `status: approved` children in
+an unstarted Linear state can launch. Supply literal `touches` lists for
+parallelism. Undeclared ownership reserves the whole checkout. Existing
+child worktrees, branches and active tickets retain their reservations.
+The scheduler stops on cycles, missing blockers or incomplete child lists.
+
+This runs one batch at a pinned base, subject to `WT_MAX_LANES`. Child
+previews run before admission. Each launch uses the single-ticket checks
+again. Foreground mode waits for the batch. In tmux, inspect each window
+for its outcome. Repeating the command skips reserved children. Failed
+admission can leave earlier children running. Inspect those lanes first.
+There is no background scheduler, automatic retry, ticket update, push or
+merge. Children with prerequisites stay deferred pending verified merge
+support, even when Linear marks the prerequisite complete. `WT_DAG=1`
+alone cannot authorize a Codex batch. Claude slice plans are unchanged.
 
 ### Cleanup after merge
 

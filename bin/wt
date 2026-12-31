@@ -3,6 +3,7 @@
 #
 # Usage:
 #   WT_AGENT=codex wt [--implement] [--resume] TEAM-123          # one supervised turn, new window in tmux
+#   WT_AGENT=codex wt --implement --dag TEAM-123  # approved independent epic children
 #   wt [--type <prefix>] <task-slug-or-ticket>     # single lane (default)
 #   wt --branch <name> [--type ...] <slug>         # single lane on an existing branch (e.g. a PR head)
 #   wt --base <ref> [--type ...] <slug>            # base the new lane branch on <ref> (default: origin default branch)
@@ -89,6 +90,7 @@ source "$HOME/.claude/lane-dirs.sh"
 
 mode="single"
 implement=0
+explicit_dag=0
 type_prefix="${WT_TYPE:-feature}"
 branch_override=""
 base_override="${WT_BASE:-}"
@@ -98,10 +100,14 @@ while [[ $# -gt 0 ]]; do
     --implement)
       [[ "${WT_AGENT:-}" == codex ]] || { echo "wt: --implement requires WT_AGENT=codex" >&2; exit 1; }
       implement=1; shift ;;
-    --resume) mode="resume"; shift ;;
-    --dag)     mode="dag";     shift ;;
-    --resolve) mode="resolve"; shift ;;
-    --print-brief) mode="print-brief"; shift ;;
+    --resume|--dag|--resolve|--print-brief)
+      if [[ "${WT_AGENT:-}" == codex && "$mode" != single ]]; then
+        echo "wt: choose one Codex mode" >&2
+        exit 1
+      fi
+      mode="${1#--}"
+      [[ "$mode" != dag ]] || explicit_dag=1
+      shift ;;
     --type)
       [[ -z "${2:-}" ]] && { echo "wt: --type requires an argument" >&2; exit 1; }
       type_prefix="$2"; shift 2 ;;
@@ -314,7 +320,13 @@ repo=$(git rev-parse --show-toplevel 2>/dev/null) \
 
 wt_dir="$repo/.claude/worktrees"
 if [[ "${WT_AGENT:-}" == codex ]]; then
-  [[ ( "$mode" == single || "$mode" == resume ) && $# == 1 && -z "$branch_override" && -z "${WT_AGENT_CMD:-}" && -n "$ticket" && "$raw_lower" == "$ticket_lower" ]] ||
+  if [[ "$mode" == dag && "$explicit_dag" == 1 && "$implement" == 1 ]]; then
+    [[ "$is_epic" == 1 && -n "$ticket_file" ]] || { echo "wt: expected a local linked epic" >&2; exit 1; }
+  elif [[ "$mode" != single && "$mode" != resume ]]; then
+    echo "wt: Codex scheduling requires explicit --implement --dag" >&2
+    exit 1
+  fi
+  [[ $# == 1 && -z "$branch_override" && -z "${WT_AGENT_CMD:-}" && -n "$ticket" && "$raw_lower" == "$ticket_lower" ]] ||
     { echo "wt: Codex requires one ticket ID, no branch or command override" >&2; exit 1; }
   WT_NO_FETCH=1
 elif [[ "$mode" == resume ]]; then
@@ -471,21 +483,36 @@ live_claude_pid() {
     kill -0 "$pid" 2>/dev/null || continue
     if [[ -f "$wt/.claude/codex-lane" ]]; then printf '%s' "$pid"; return 0; fi
     case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
-      *claude*|pi) printf '%s' "$pid"; return 0 ;;
+      *claude*|pi|*/pi) printf '%s' "$pid"; return 0 ;;
     esac
   done
   return 1
 }
 
 count_live_lanes() {
-  local lane count=0
-  while read -r lane; do
-    live_claude_pid "$lane" >/dev/null && count=$((count + 1))
+  local lane count=0 prior
+  local -a counted=()
+  while IFS= read -r lane; do
+    live_claude_pid "$lane" >/dev/null || continue
+    # The current checkout root may be an alias of a configured root.
+    if [[ "${WT_AGENT:-}" == codex ]]; then
+      for prior in "${counted[@]:-}"; do
+        [[ "$prior" -ef "$lane" ]] && continue 2
+      done
+      counted+=("$lane")
+    fi
+    count=$((count + 1))
   done < <(list_lane_dirs "$@")
   echo "$count"
 }
 
 if [[ "${WT_AGENT:-}" == codex ]]; then
+  if [[ "$mode" == dag ]]; then
+    base=$(git rev-parse --verify --end-of-options "$lane_base_ref^{commit}") || exit 1
+    export TICKETS_DIR
+    exec python3 -B "$HOME/.claude/scripts/codex-dag.py" "$0" "$repo" "$ticket" "$ticket_file" \
+      "$base" "$type_prefix" "$(count_live_lanes "${repo%/*}")"
+  fi
   source "$HOME/.claude/scripts/lane-codex.sh"
   exit 0
 fi
