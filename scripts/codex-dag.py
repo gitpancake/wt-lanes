@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Launch one supervised batch. No retries, ticket updates or merge inference."""
+from datetime import datetime
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -14,7 +16,55 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def select(plan, rows, briefs, repo, prefix):
+def passed(checks):
+    # Reject an empty or potentially truncated rollup.
+    if not 0 < len(checks) < 100:
+        return False
+    results = [c["state"] if "state" in c else
+               c["conclusion"] if c["status"] == "COMPLETED" else None
+               for c in checks]
+    return "SUCCESS" in results and all(r in ("SUCCESS", "SKIPPED") for r in results)
+
+
+def verified(lane, branch, ticket, base, cache):
+    try:
+        gc = cache["gc"]
+        pin = gc["snapshot"](lane)
+        if not pin or pin[2] != branch or not gc["clean"](lane):
+            return False
+        repo, head, _, created = pin
+        private = Path(gc["git"](lane, "rev-parse", "--absolute-git-dir"))
+        if (private / "wt-codex/thread").read_text().splitlines()[1] != f"{lane} {branch} {ticket}":
+            return False
+        # One bounded read per repository. Compare private branch names locally.
+        if repo not in cache:
+            cache[repo] = []
+            cache[repo] = json.loads(gc["run"](
+                "gh", "pr", "list", "--repo", "github.com/" + repo,
+                "--state", "merged", "--limit", "100", "--json",
+                "headRefOid,headRefName,baseRefName,isCrossRepository,mergedAt,"
+                "mergeCommit,reviewDecision,statusCheckRollup"))
+        for pr in cache[repo]:
+            if (pr["headRefOid"] != head or pr["headRefName"] != branch
+                    or pr["isCrossRepository"] is not False
+                    or pr["baseRefName"] not in ("main", "master")
+                    or pr["reviewDecision"] not in ("", None, "APPROVED")
+                    or not passed(pr["statusCheckRollup"])):
+                continue
+            merged = datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00"))
+            oid = pr["mergeCommit"]["oid"]
+            if merged.timestamp() >= int(created) and re.fullmatch("[0-9a-f]{40}", oid):
+                gc["git"](lane, "merge-base", "--is-ancestor", oid, base)
+                return gc["snapshot"](lane) == pin and gc["clean"](lane)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+def select(plan, rows, briefs, repo, prefix, mode, base):
+    cache = {}
+    if mode == "resolve":
+        cache["gc"] = runpy.run_path(str(Path.home() / ".claude/scripts/codex-gc.py"))
     if rows.keys() != briefs.keys():
         raise ValueError("Every child needs a local numbered brief")
     lanes = repo / ".claude/worktrees"
@@ -29,18 +79,32 @@ def select(plan, rows, briefs, repo, prefix):
         branch = prefix + "/" + row["id"].lower()
         if not plan["ISSUE"].fullmatch(row["id"]):
             raise ValueError("Expected linked child tickets")
-        if (os.path.lexists(lanes / path.stem) or "refs/heads/" + branch in branches
+        if row["status"] == "completed" and mode == "resolve":
+            if not verified(lanes / path.stem, branch, row["id"], base, cache):
+                row["status"] = "started"
+                print(f"wt: {row['id']} merge unverified")
+        elif (os.path.lexists(lanes / path.stem) or "refs/heads/" + branch in branches
                 or "refs/remotes/origin/" + branch in branches):
             # A checkout or reserved branch still owns its paths, even after DONE.
             row["status"] = "started"
         elif row["status"] == "unstarted":
             if data.get("status") != "approved":
                 row["status"] = "unapproved"
-            elif row["needs"]:
+            elif row["needs"] and mode == "dag":
                 # Status alone is insufficient evidence of an integrated prerequisite.
                 row["status"] = "merge-unverified"
         row["touches"] = [p.casefold() for p in row["touches"]]
 
+    # A completed intermediate child cannot bypass a paused ancestor.
+    if mode == "resolve":
+        changed = True
+        while changed:
+            changed = False
+            for row in rows.values():
+                if row["status"] == "completed" and any(
+                        rows.get(d, {}).get("status") != "completed" for d in row["needs"]):
+                    row["status"] = "started"
+                    changed = True
     children, batch = plan["classify"](rows)
     if any(row["cycle"] or row["missing"] for row in children):
         raise ValueError("Resolve cycles or missing prerequisites before scheduling")
@@ -68,7 +132,7 @@ def launch(command, lane, env):
 
 
 def main():
-    _, launcher, checkout, ticket, filename, base, prefix, running = sys.argv
+    _, launcher, checkout, ticket, filename, mode, base, prefix, running = sys.argv
     repo = Path(checkout)
     root = Path(os.environ["TICKETS_DIR"])
     epic = Path(filename)
@@ -96,7 +160,7 @@ def main():
     with open(common / "HEAD", "rb") as lock:
         if not dry:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        batch = select(plan, rows, briefs, repo, prefix)
+        batch = select(plan, rows, briefs, repo, prefix, mode, base)
         if int(cap):
             slots = max(0, int(cap) - int(running))
             for n in batch[slots:]:

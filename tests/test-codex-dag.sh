@@ -9,7 +9,7 @@ epic="$TICKETS_DIR/epic"
 wt="$REPO_DIR/bin/wt"
 mkdir -p "$scripts" "$epic" "$TEST_TMP/bin"
 cp "$REPO_DIR/share/"{agent-select,lane-dirs}.sh "$HOME/.claude/"
-cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py} "$scripts/"
+cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py,codex-gc.py} "$scripts/"
 ln -s "$WT_ROOTS" "$TEST_TMP/alias"
 export WT_ROOTS="$WT_ROOTS:$TEST_TMP/alias"
 git init -q -b main "$TEST_TMP/repo"
@@ -31,7 +31,7 @@ def graphql(query, variables):
     assert query.lstrip().startswith("query") and variables["id"] == "TEAM-10"
     page = dict(hasNextPage=False)
     nodes = []
-    for i in range(11,15):
+    for i in range(11,16 if os.getenv("EXTRA") else 15):
         edges = ["TEAM-11"] if i == 13 else []
         if os.getenv("CYCLE") and i == 11:
             edges = ["TEAM-13"]
@@ -50,7 +50,7 @@ for ((i=0; i<150; i++)); do
   [[ $(wc -l < "$HOME/starts") -ge 2 ]] && break
   sleep .05
 done
-[[ $(wc -l < "$HOME/starts") -eq 2 ]] || exit 8
+[[ $(wc -l < "$HOME/starts") -ge 2 ]] || exit 8
 slug=${PWD##*/}
 echo '{"type":"thread.started","thread_id":"00000000-0000-0000-0000-0000000000'${slug:0:2}'"}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"WT_DONE"}}'
@@ -97,6 +97,54 @@ dag
 assert_eq 'repeat does not duplicate' "$(sort "$HOME/starts")" "$(printf '01-first\n02-second')"
 out=$(COMPLETE=1 WT_DRY_RUN=1 dag)
 assert_not_contains 'completion alone cannot unlock dependency' "$out" 'would launch TEAM-13'
+resolve() { COMPLETE=1 "$wt" --implement --resolve --base main TEAM-10; }
+if "$wt" --resolve TEAM-10; then exit 1; fi
+lane=.claude/worktrees/01-first
+git remote add origin https://github.com/example/demo.git
+git -C "$lane" -c user.name=t -c user.email=t@t commit --allow-empty -qm change
+export HEAD_OID=$(git -C "$lane" rev-parse HEAD)
+cat > "$TEST_TMP/bin/gh" <<'GH'
+#!/usr/bin/env python3
+import json,os,sys
+assert sys.argv[1:5] == ["pr","list","--repo","github.com/example/demo"]
+assert "team-11" not in " ".join(sys.argv).lower()
+head=os.environ["HEAD_OID"]
+print(json.dumps([dict(headRefOid=head,headRefName="feature/team-11",baseRefName="main",
+    isCrossRepository=False,mergedAt="2099-01-01T00:00:00Z",mergeCommit=dict(oid=os.environ["MERGE_OID"]),
+    reviewDecision=os.getenv("REVIEW","APPROVED"),
+    statusCheckRollup=[dict(status="COMPLETED",conclusion=os.getenv("CHECK","SUCCESS"))])]))
+GH
+chmod +x "$TEST_TMP/bin/gh"
+export MERGE_OID="$HEAD_OID"
+held() {
+  out=$(WT_DRY_RUN=1 resolve)
+  assert_not_contains "$1" "$out" 'would launch TEAM-13'
+}
+held 'stale base'
+git merge --ff-only "$HEAD_OID"
+CHECK=FAILURE held 'failed CI'
+brief 15 docs 05-independent
+out=$(EXTRA=1 CHECK=FAILURE WT_DRY_RUN=1 resolve)
+assert_contains 'failed chain permits independent work' "$out" 'would launch TEAM-15'
+assert_not_contains 'failed chain retains ownership' "$out" 'would launch TEAM-14'
+mv "$epic/05-independent.md" "$TEST_TMP/deferred.md"
+REVIEW=CHANGES_REQUESTED held 'review pending'
+HEAD_OID=$(git rev-parse HEAD^) held 'different head'
+for reason in input review verify; do
+  echo "WAITING:$reason:paused" > "$lane/.claude/agent-state"
+  held "paused $reason"
+done
+echo DONE > "$lane/.claude/agent-state"
+out=$(WT_DRY_RUN=1 resolve)
+assert_contains 'verified dependency' "$out" 'would launch TEAM-13'
+assert_contains 'released ownership' "$out" 'would launch TEAM-14'
+resolve
+resolve
+for ((i=0;i<150;i++)); do
+  [[ $(wc -l < "$HOME/starts") -eq 4 ]] && break
+  sleep .05
+done
+assert_eq 'restart runs each child once' "$(sort "$HOME/starts")" "$(printf '01-first\n02-second\n03-dependent\n04-conflict')"
 finish
 if [[ -z "${1:-}" ]]; then
   bash "$REPO_DIR/tests/test-codex-dag.sh" tmux

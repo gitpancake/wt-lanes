@@ -320,10 +320,10 @@ repo=$(git rev-parse --show-toplevel 2>/dev/null) \
 
 wt_dir="$repo/.claude/worktrees"
 if [[ "${WT_AGENT:-}" == codex ]]; then
-  if [[ "$mode" == dag && "$explicit_dag" == 1 && "$implement" == 1 ]]; then
+  if [[ "$implement" == 1 && ( "$mode" == resolve || ( "$mode" == dag && "$explicit_dag" == 1 ) ) ]]; then
     [[ "$is_epic" == 1 && -n "$ticket_file" ]] || { echo "wt: expected a local linked epic" >&2; exit 1; }
   elif [[ "$mode" != single && "$mode" != resume ]]; then
-    echo "wt: Codex scheduling requires explicit --implement --dag" >&2
+    echo "wt: Codex scheduling requires explicit --implement with --dag or --resolve" >&2
     exit 1
   fi
   [[ $# == 1 && -z "$branch_override" && -z "${WT_AGENT_CMD:-}" && -n "$ticket" && "$raw_lower" == "$ticket_lower" ]] ||
@@ -507,11 +507,11 @@ count_live_lanes() {
 }
 
 if [[ "${WT_AGENT:-}" == codex ]]; then
-  if [[ "$mode" == dag ]]; then
+  if [[ "$mode" == dag || "$mode" == resolve ]]; then
     base=$(git rev-parse --verify --end-of-options "$lane_base_ref^{commit}") || exit 1
     export TICKETS_DIR
     exec python3 -B "$HOME/.claude/scripts/codex-dag.py" "$0" "$repo" "$ticket" "$ticket_file" \
-      "$base" "$type_prefix" "$(count_live_lanes "${repo%/*}")"
+      "$mode" "$base" "$type_prefix" "$(count_live_lanes "${repo%/*}")"
   fi
   source "$HOME/.claude/scripts/lane-codex.sh"
   exit 0
