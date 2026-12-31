@@ -8,7 +8,7 @@
 list_lane_folders() {
   local roots root repo lane
   IFS=':' read -r -a roots <<< "${WT_ROOTS:-$HOME/Documents/code:$HOME}"
-  for root in "${roots[@]}"; do
+  for root in "${roots[@]}" "$@"; do
     [[ -n "$root" ]] || continue
     root=${root%/}
     for repo in "$root"/* "$root"/.[!.]*; do
@@ -21,7 +21,7 @@ list_lane_folders() {
 
 list_lane_dirs() {
   local lane
-  list_lane_folders | while IFS= read -r lane; do
+  list_lane_folders "$@" | while IFS= read -r lane; do
     [[ -e "$lane/.git" || -L "$lane/.git" ]] && printf '%s\n' "$lane"
   done
 }

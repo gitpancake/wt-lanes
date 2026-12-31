@@ -2,6 +2,7 @@
 # wt — spin up a worktree lane in one command.
 #
 # Usage:
+#   WT_AGENT=codex wt [--resume] TEAM-123          # one supervised foreground turn
 #   wt [--type <prefix>] <task-slug-or-ticket>     # single lane (default)
 #   wt --branch <name> [--type ...] <slug>         # single lane on an existing branch (e.g. a PR head)
 #   wt --base <ref> [--type ...] <slug>            # base the new lane branch on <ref> (default: origin default branch)
@@ -81,6 +82,7 @@ base_override="${WT_BASE:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --resume) mode="resume"; shift ;;
     --dag)     mode="dag";     shift ;;
     --resolve) mode="resolve"; shift ;;
     --print-brief) mode="print-brief"; shift ;;
@@ -295,7 +297,16 @@ repo=$(git rev-parse --show-toplevel 2>/dev/null) \
   || { echo "wt: not inside a git repo" >&2; exit 1; }
 
 wt_dir="$repo/.claude/worktrees"
-mkdir -p "$wt_dir"
+if [[ "${WT_AGENT:-}" == codex ]]; then
+  [[ ( "$mode" == single || "$mode" == resume ) && $# == 1 && -z "$branch_override" && -z "${WT_AGENT_CMD:-}" && -n "$ticket" && "$raw_lower" == "$ticket_lower" ]] ||
+    { echo "wt: Codex requires one ticket ID, no branch or command override" >&2; exit 1; }
+  WT_NO_FETCH=1
+elif [[ "$mode" == resume ]]; then
+  echo "wt: --resume requires WT_AGENT=codex" >&2
+  exit 1
+else
+  mkdir -p "$wt_dir"
+fi
 
 # Pre-spawn fetch + ff. Skip with WT_NO_FETCH=1.
 if [[ -z "${WT_NO_FETCH:-}" ]]; then
@@ -442,6 +453,7 @@ live_claude_pid() {
     pid=${pid//[[:space:]]/}
     [[ -n "$pid" && "$pid" != *[!0-9]* ]] || continue
     kill -0 "$pid" 2>/dev/null || continue
+    if [[ -f "$wt/.claude/codex-lane" ]]; then printf '%s' "$pid"; return 0; fi
     case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
       *claude*|pi) printf '%s' "$pid"; return 0 ;;
     esac
@@ -453,9 +465,14 @@ count_live_lanes() {
   local lane count=0
   while read -r lane; do
     live_claude_pid "$lane" >/dev/null && count=$((count + 1))
-  done < <(list_lane_dirs)
+  done < <(list_lane_dirs "$@")
   echo "$count"
 }
+
+if [[ "${WT_AGENT:-}" == codex ]]; then
+  source "$HOME/.claude/scripts/lane-codex.sh"
+  exit 0
+fi
 
 # ---- lane spawn helper -----------------------------------------------------
 unclashed_label() {
@@ -500,6 +517,10 @@ spawn_lane() {
     | awk -v b="refs/heads/$s_branch" '
         /^worktree /{ wt = substr($0, 10) }
         /^branch /{ if ($2 == b && !found) { print wt; found = 1 } }')
+  if [[ -f "$s_wt/.claude/codex-lane" || ( -n "$existing_wt" && -f "$existing_wt/.claude/codex-lane" ) ]]; then
+    echo "wt: reserved Codex worktree" >&2
+    return 1
+  fi
   local live_pid
   if [[ -n "$existing_wt" ]] && live_pid=$(live_claude_pid "$existing_wt"); then
     echo "wt: branch '$s_branch' has a live agent (pid $live_pid) at $existing_wt — not starting a second one. Start a parallel lane with: wt ${s_slug}-round-2" >&2

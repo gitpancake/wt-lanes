@@ -195,6 +195,7 @@ clear_husk() {
 
 while read -r -u 3 lane_dir; do
   wt="$lane_dir/"
+  [[ -f "$lane_dir/.claude/codex-lane" ]] && continue
   if [[ "$wt" == */.claude/worktrees/*/ && ! -e "$wt.git" && ! -L "$wt.git" ]]; then
     considered=$((considered + 1))
     if clear_husk "$wt"; then removed=$((removed + 1)); else skipped=$((skipped + 1)); fi

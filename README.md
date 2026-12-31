@@ -156,6 +156,68 @@ Every lane writes to `<worktree>/.claude/agent-state` via the registered hooks:
 
 The pause codes are listed in [`share/agent-state-vocab.md`](share/agent-state-vocab.md).
 
+## Supervised Codex lanes
+
+Run `./install.sh` to link the runner. Use a trusted checkout and an absolute
+`TICKETS_DIR` containing a unique Markdown brief with frontmatter
+`linear: TEAM-123`, `status: approved` or `status: in-progress`, and a body
+line `**Repository** repo-name` matching the checkout directory. An optional suffix such as
+` · **Pilot step** 7 (R2)` is accepted. Refresh and
+verify the local base first. The runner skips fetch, dependency installation,
+ticket sync, automatic handoff and cleanup.
+
+```bash
+WT_AGENT=codex WT_DRY_RUN=1 wt --base main TEAM-123
+WT_AGENT=codex wt --base main TEAM-123
+# In a separate terminal or tmux pane
+WT_AGENT=codex wt --base main TEAM-124
+# After inspecting the stop and resolving any blocker
+WT_AGENT=codex wt --resume TEAM-123
+```
+
+Each command runs one foreground turn under the installed Codex configuration.
+The checkout uses the same brief slug as Claude and Pye, so each client
+reserves the same directory for that ticket. Keep the brief filename and
+slug stable until cleanup. The default branch for TEAM-123 is
+`feature/team-123`. Repeat any custom
+`--type` on resume. Keep the project under `WT_ROOTS` for board discovery and
+cross-project counting. Dry run checks executable presence. Launch also
+checks JSON execution and explicit session resume support before checkout.
+Use jq 1.6+ and a Codex CLI supporting `exec --json` and
+`exec resume --json SESSION_ID`. Command overrides and DAG mode are rejected.
+
+The board shows ACTIVE while running. Tagged WAITING states distinguish
+approval, interruption, failure, missing evidence and review. Exit 2 means
+attention required, exit 1 indicates failure, and interrupted clients return
+a signal status. DONE requires a clean turn and a completion marker from the
+client. These are model reports. Independently review changes and checks
+before shipping. The launcher leaves sandbox and tool policy to Codex.
+It discards raw client output, retaining a session binding in the worktree's
+private Git directory. Normal Codex history settings still apply.
+
+Unset `WT_AGENT` for new Claude lanes or select `pye`. Preserve the reserved
+worktree until inspected. To retire it, save wanted edits and manually remove
+the worktree with Git after clearing its untracked lane state. Removing the
+worktree also drops the resume binding. If the launch process was forcibly
+killed, verify that no launch is active before removing an empty
+`~/.claude/wt-codex-start` lock directory. Never guess a missing session ID.
+
+Offline dry-run medians over 12 local launches per path with a fixture repo
+and fetch disabled were 93 ms for the previous Claude launcher, 97 ms for
+Claude and 114 ms for Codex. These measurements exclude model startup.
+The foreground shell streams one client through jq with no periodic checks
+or added idle processes after exit. The fake-client test covers two concurrent
+tickets, interrupted execution and explicit recovery. Separate simulated Claude and
+Pye clients respected the reserved checkout and the shared concurrency cap.
+
+A supervised disposable Codex CLI 0.180.0 run reached the approval marker
+in 8.2 seconds. An explicit resume ran the approved local check and reached
+DONE in 11.1 seconds with the same session binding. The supervisor had two
+direct children at peak and none after exit. No tracked files changed.
+To reproduce, use an isolated fixture with a known check, ask the client to
+stop for approval first, then authorize that check in the brief and resume.
+Independently verify its outcome before removing the disposable worktree.
+
 ## Configuration
 
 | Env | Default | Purpose |
@@ -163,10 +225,10 @@ The pause codes are listed in [`share/agent-state-vocab.md`](share/agent-state-v
 | `WT_ROOTS` | `~/Documents/code:~` | Colon-separated roots agent-board, wt-gc and the lane cap scan for worktrees, one level deep, dot-folder repos (`~/.pye`) included. |
 | `WT_LAYOUT` | `window` | `pane`, `window`, or `session` — how the lane attaches to tmux. |
 | `WT_CLAUDE` | `claude` | The Claude launcher a lane runs. Point it at a wrapper script to give lanes their own settings. |
-| `WT_AGENT` | `claude` | `pye` runs the lane in Pye: `pi --model $WT_PI_MODEL`. |
+| `WT_AGENT` | `claude` | `pye` runs `pi --model $WT_PI_MODEL`. See supervised lanes above for `codex`. |
 | `WT_PI_MODEL` | `fireworks/accounts/fireworks/models/glm-5p3` | Model for `WT_AGENT=pye`. |
-| `WT_AGENT_CMD` | (unset) | Full launch command override; wins over `WT_AGENT` and `WT_CLAUDE`. Use it to run another agent CLI, e.g. `WT_AGENT_CMD='pi ...'`. |
-| `WT_MAX_LANES` | `10` | Refuse to spawn past this many running lanes (worktrees under `WT_ROOTS` with a live claude `agent-pid`). `0` disables the cap. |
+| `WT_AGENT_CMD` | (unset) | Full launch command override; available for Claude and Pye. Use it to run another agent CLI, e.g. `WT_AGENT_CMD='pi ...'`. |
+| `WT_MAX_LANES` | `10` | Refuse to spawn past this many running lanes (worktrees under `WT_ROOTS` with a live agent PID). `0` disables the cap. |
 | `WT_MAX_RESPAWNS` | `3` | How many times a lane is restarted after a context handoff before it is left for you. |
 | `WT_NO_WATCH` | (unset) | Set to `1` to skip the auto-attached monitor pane. |
 | `WT_TMUX_SESSION` | `wt` | When run outside tmux, which session to target. |

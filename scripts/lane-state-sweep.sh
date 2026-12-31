@@ -48,6 +48,7 @@ swept=0
 scanned=0
 while read -r -u 3 lane; do
   state_file="$lane/.claude/agent-state"
+  [[ -f "$lane/.claude/codex-lane" ]] && continue
   [[ -f "$state_file" ]] || continue
   scanned=$((scanned + 1))
 
