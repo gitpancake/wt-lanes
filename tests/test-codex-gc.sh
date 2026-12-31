@@ -27,7 +27,7 @@ export MERGED=$(git -C "$lane" rev-parse HEAD)
 cat > "$TEST_TMP/bin/gh" <<'GH'
 #!/bin/bash
 [[ "$*" == *github.com/example/demo* && -n "$MERGED" ]] || exit 1
-printf '[{"baseRefName":"main","isCrossRepository":false,"headRefOid":"%s","mergedAt":"2099-01-01T00:00:00Z"}]' "$MERGED"
+printf '[{"headRefName":"feature/team-5","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"%s"}],"mergeCommit":{"oid":"%s"},"baseRefName":"main","isCrossRepository":false,"headRefOid":"%s","mergedAt":"2099-01-01T00:00:00Z"}]' "${CHECK:-SUCCESS}" "$MERGED" "$MERGED"
 GH
 chmod +x "$TEST_TMP/bin/gh"
 socket="$TEST_TMP/socket"
@@ -38,6 +38,7 @@ gc() { "$REPO_DIR/bin/wt-gc" --codex-only --reap-merged "$@"; }
 echo "$repo" > "$HOME/.claude/wt-codex-repos"
 out=$(WT_ROOTS="" gc --dry-run)
 assert_contains 'exact merged head preview' "$out" 'would remove'
+assert_no_dir 'no preview evidence' "$repo/.git/wt-codex-merged"
 assert_dir 'preview preserved' "$lane"
 MERGED='' gc
 assert_dir 'lookup failure' "$lane"
@@ -84,4 +85,31 @@ assert_eq 'retired dead pane' "$(tmux list-panes -a -F '#{pane_id}' | grep -Fx "
 assert_eq 'kept branch tip' "$(git rev-parse feature/team-5)" "$MERGED"
 gc
 assert_rc 'repeat safe' "$?" 0
+resolve_proof() {
+  python3 -B - "$REPO_DIR/scripts" "$lane" "$MERGED" "${1:-TEAM-5}" <<'PY'
+from pathlib import Path
+import runpy, sys
+scripts, lane, base, ticket = sys.argv[1:]
+gc = runpy.run_path(scripts + "/codex-gc.py")
+dag = runpy.run_path(scripts + "/codex-dag.py")
+print(dag["verified"](Path(lane), "feature/team-5", ticket, base, {"gc":gc}))
+PY
+}
+assert_eq 'resolve after collection' "$(resolve_proof)" True
+assert_eq 'wrong ticket' "$(resolve_proof TEAM-6)" False
+assert_eq 'fresh checks required' "$(CHECK=FAILURE resolve_proof)" False
+git worktree add -q "$TEST_TMP/other" feature/team-5
+assert_eq 'branch in another worktree' "$(resolve_proof)" False
+git worktree remove "$TEST_TMP/other"
+git remote set-url origin https://github.com/example/other.git
+assert_eq 'changed repository' "$(resolve_proof)" False
+git remote set-url origin https://github.com/example/demo.git
+git branch -f feature/team-5 main
+assert_eq 'changed branch' "$(resolve_proof)" False
+git branch -f feature/team-5 "$MERGED"
+assert_eq 'repeat resolution' "$(resolve_proof)" True
+echo invalid > "$(find .git/wt-codex-merged -type f | head -1)"
+assert_eq 'malformed record' "$(resolve_proof)" False
+mv .git/wt-codex-merged "$TEST_TMP/records"
+assert_eq 'missing evidence' "$(resolve_proof)" False
 finish

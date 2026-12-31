@@ -2,6 +2,7 @@
 """Conservative cleanup of completed Codex worktrees for wt-gc."""
 import datetime
 import functools
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,12 +63,49 @@ def snapshot(lane):
     if (not branch or len(binding) != 2 or not re.fullmatch(r"[0-9a-f-]{36}", binding[0])
             or not re.fullmatch(re.escape(f"{lane} {branch} ") + r"[A-Z]+-[0-9]+", binding[1])):
         return None
+    remote = repository(repo)
+    if remote:
+        return (remote, git(lane, "rev-parse", "HEAD"), branch, marker.stat().st_mtime,
+                binding[1].rsplit(" ", 1)[1])
+
+
+def repository(repo):
     origin = git(repo, "remote", "get-url", "origin").removesuffix(".git")
     match = re.fullmatch(r"(?:https://github.com/|git@github.com:|ssh://git@github.com/)"
                          r"([a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+)", origin)
     if not match:
         return None
-    return match[1], git(lane, "rev-parse", "HEAD"), branch, marker.stat().st_mtime
+    return match[1]
+
+
+def record_path(lane, remote, branch, ticket):
+    folder = lane.parents[2] / ".git/wt-codex-merged"
+    if folder.resolve() != folder:
+        raise ValueError("Linked record directory")
+    identity = json.dumps([remote, lane.name, branch, ticket]).encode()
+    return folder / hashlib.sha256(identity).hexdigest()
+
+
+def resolution_pin(lane, branch, ticket):
+    if os.path.lexists(lane):
+        pin = snapshot(lane)
+        if pin and pin[2] == branch and pin[4] == ticket and clean(lane):
+            return pin
+        return None
+    repo = lane.parents[2]
+    remote = repository(repo)
+    if not remote:
+        return None
+    record = record_path(lane, remote, branch, ticket)
+    if record.is_symlink() or not record.is_file():
+        return None
+    head, created = record.read_text().split()
+    ref = "refs/heads/" + branch
+    if (not re.fullmatch("[0-9a-f]{40}", head) or not created.isdecimal()
+            or git(repo, "show-ref", "--verify", "--hash", ref) != head
+            or git(repo, "for-each-ref", "--format=%(worktreepath)", ref)):
+        return None
+    return remote, head, branch, int(created), ticket
 
 
 def clean(lane):
@@ -115,7 +153,7 @@ def collect(lane, preview, age):
     pin = snapshot(lane)
     if not pin or not clean(lane):
         return "protected"
-    repo, head, _, created = pin
+    repo, head, branch, created, ticket = pin
     timestamp = merged(repo).get(head)
     if timestamp is None or timestamp < int(created):
         return "no matching merge"
@@ -128,6 +166,8 @@ def collect(lane, preview, age):
             return "busy or changed"
         if preview:
             return "would remove"
+        record = record_path(lane, repo, branch, ticket)
+        record.parent.mkdir(mode=0o700, exist_ok=True)
         # Keep Git's own dirty-tree and lock checks, never pass --force.
         with tempfile.NamedTemporaryFile(mode="w") as excludes:
             for name in SCRATCH:
@@ -135,6 +175,10 @@ def collect(lane, preview, age):
             excludes.flush()
             git(lane.parents[2], "-c", "core.excludesFile=" + excludes.name,
                 "worktree", "remove", lane)
+        # Publish only after successful removal. Interrupted writes fail closed.
+        with tempfile.NamedTemporaryFile(mode="w", dir=record.parent, delete=False) as tmp:
+            print(head, int(created), file=tmp)
+        os.replace(tmp.name, record)
     finally:
         if not preview:
             lock.rmdir()
