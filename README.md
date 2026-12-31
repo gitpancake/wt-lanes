@@ -83,6 +83,7 @@ wt --resolve <TICKET>
 | `wt --branch <name> <slug>` | Starts the lane on a branch that already exists, such as the head of an open pull request. |
 | `wt --base <ref> <slug>` | Cuts the new branch from `<ref>`. The default is the default branch on `origin`. `WT_BASE` does the same. |
 | `wt --print-brief <slug>` | Prints the path of the brief the argument resolves to, then exits. |
+| `wt --plan <epic> [--json]` | Read a Linear parent or local epic without fetching Git refs, syncing tickets or starting lanes. |
 | `wt --dag <TICKET>` | Reads a slice plan from `~/.claude/plans/<TICKET>.md` and starts a lane for each slice that is ready. Dormant: it needs that plan file. |
 | `wt --resolve <TICKET>` | After some slices merge, starts the lanes that are now unblocked. Dormant, like `--dag`. |
 | `wt --help` | Prints the full reference, with every environment variable. |
@@ -156,6 +157,40 @@ Every lane writes to `<worktree>/.claude/agent-state` via the registered hooks:
 | `HANDOFF:<doc-path>` | `lane-handoff.sh` (lane's final tool call after `/handoff`) | Context forced a session swap mid-brief. The script also TERMs the lane's claude (pid from `agent-pid`, ~20s grace — an interactive session never exits by itself) so `lane-run.sh` unblocks, reads the state, and respawns a fresh session that `/resume`s the doc; persists only if the respawn cap is hit. |
 
 The pause codes are listed in [`share/agent-state-vocab.md`](share/agent-state-vocab.md).
+
+## Inspect an epic
+
+Run `./install.sh` to link the planner. Use `wt --plan example-epic` for an
+offline plan or `wt --plan TEAM-123 --json` for live Linear status and
+incoming blocking relations. The latter requires the optional
+`~/.claude/scripts/linear-brief.py` bridge and access to the project.
+The planner uses only the query function. It never files or refreshes briefs.
+
+Use a project-scoped `TICKETS_DIR` for faster lookup. An epic folder has
+an `_epic.md` and numbered children such as `02-tests.md`. Example child header:
+
+```yaml
+---
+status: open
+needs: [01]
+touches: [src/parser, tests/parser.test.sh]
+---
+```
+
+Use single-line lists of exact child numbers or issue IDs and literal
+repository-relative paths. A numbered parent story such as
+`2. 02-tests [depends: 01]` adds a dependency. Prose ordering is not inferred.
+For linked epics, live states take precedence. Local edges are combined
+with Linear blockers. Unmatched local children and truncated blocker data
+stop planning. External blockers are reported as missing.
+
+The JSON `children` list explains missing edges, cycles, waiting prerequisites
+and path conflicts. The deterministic `batch` reserves active paths first,
+then picks ready children in numeric order. Unknown ownership requires
+exclusive use. A cancelled prerequisite does not unblock its dependants.
+This is advisory. Status comes from the selected source and can be stale.
+The planner never verifies merges or grants permission to launch.
+Existing slice commands and the Codex supervisor are separate.
 
 ## Supervised Codex lanes
 

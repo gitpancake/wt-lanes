@@ -6,6 +6,7 @@
 #   wt [--type <prefix>] <task-slug-or-ticket>     # single lane (default)
 #   wt --branch <name> [--type ...] <slug>         # single lane on an existing branch (e.g. a PR head)
 #   wt --base <ref> [--type ...] <slug>            # base the new lane branch on <ref> (default: origin default branch)
+#   wt --plan <epic-slug-or-ticket> [--json]     # inspect only, never launch
 #   wt --dag [--type <prefix>] <TICKET>            # parse plan DAG, spawn ready-set lanes (dormant)
 #   wt --resolve [--type <prefix>] <TICKET>        # re-spawn ready-set after slices merged (dormant)
 #   wt --print-brief <task-slug-or-ticket>         # resolve + print the brief path, then exit
@@ -69,6 +70,17 @@
 #   - No tmux at all: prints the path so you can cd in manually
 
 set -euo pipefail
+
+# Planning must never fall through to fetch, sync, GC or spawn.
+if [[ "${1:-}" == --plan ]]; then
+  shift
+  exec python3 -B "$HOME/.claude/scripts/epic-plan.py" "$@"
+fi
+
+if [[ " $* " == *" --plan "* ]]; then
+  echo "wt: --plan must be the first option and cannot be combined with launch options" >&2
+  exit 1
+fi
 
 source "$HOME/.claude/agent-select.sh"
 source "$HOME/.claude/lane-dirs.sh"
