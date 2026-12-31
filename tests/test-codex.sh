@@ -22,9 +22,17 @@ echo called >> "$HOME/calls"
 if [[ "$*" == *--help ]]; then
   [[ -z "${OLD:-}" ]] || exit 1
   echo '--json SESSION_ID'
+  [[ -n "${NO_WRITE:-}" ]] || echo '--sandbox workspace-write'
   exit 0
 fi
 id="00000000-0000-0000-0000-00000000000${PWD: -1}"
+if [[ "${PWD: -1}" == 5 || "${PWD: -1}" == 6 ]]; then
+  [[ "$1 $2 $3" == "exec --sandbox workspace-write" ]] || exit 12
+  shift 3
+  set -- exec "$@"
+  [[ -d node_modules && ! -L node_modules ]] || exit 13
+  echo "${PWD: -1}" > node_modules/.vite-temp/proof || exit 14
+fi
 [[ "$*" == "exec --json -" || "$*" == "exec resume --json $id -" ]] || exit 11
 cat >/dev/null
 echo '{"type":"thread.started","thread_id":"'$id'"}'
@@ -113,6 +121,47 @@ cp "$second/wt-codex/thread" "$first/wt-codex/thread"
 "$wt" --resume TEAM-1 && fail wrong session
 git -C "$lane" switch -qc changed
 "$wt" --resume TEAM-1 && fail wrong branch
+# Implementation turns get local caches while packages remain in the parent.
+for id in 5 6; do
+  printf -- '---\nlinear: TEAM-%s\nstatus: approved\n---\n**Repository** repo\n' "$id" > "$TICKETS_DIR/$id.md"
+done
+mkdir -p node_modules/.vite-temp
+echo parent > node_modules/.vite-temp/proof
+echo '{}' > package.json
+git add package.json
+git -c user.email=t@t -c user.name=t commit -qm node
+out=$(WT_DRY_RUN=1 "$wt" --implement TEAM-5)
+assert_contains "implementation preview" "$out" workspace-write
+assert_no_dir "preview creates no lane" .claude/worktrees/5
+NO_WRITE=1 "$wt" --implement TEAM-5
+assert_rc "unsupported sandbox stops" "$?" 1
+assert_no_dir "unsupported sandbox before checkout" .claude/worktrees/5
+for agent in claude pye; do
+  WT_AGENT=$agent WT_DRY_RUN=1 "$wt" --implement TEAM-5
+  assert_rc "$agent rejects Codex implementation flag" "$?" 1
+done
+for id in 5 6; do
+  "$wt" --implement TEAM-$id
+  assert_rc "implementation $id" "$?" 0
+done
+cache=.claude/worktrees/5/node_modules
+if [[ -d "$cache" ]]; then
+  touch "$cache/keep"
+  "$wt" --implement --resume TEAM-5
+  assert_rc "implementation resume" "$?" 0
+  assert_eq "preserved dependency" "$(test -f "$cache/keep" && echo yes)" yes
+  assert_eq "first local cache" "$(cat "$cache/.vite-temp/proof")" 5
+  assert_eq "second local cache" "$(cat .claude/worktrees/6/node_modules/.vite-temp/proof)" 6
+  mv .claude/worktrees/6/node_modules/.vitest-cache "$cache/other-cache"
+  ln -s "$PWD/node_modules" .claude/worktrees/6/node_modules/.vitest-cache
+  "$wt" --implement --resume TEAM-6
+  assert_rc "refuse redirected Vitest cache" "$?" 1
+  mv "$cache/.vite-temp" "$cache/saved"
+  ln -s "$PWD/node_modules/.vite-temp" "$cache/.vite-temp"
+  "$wt" --implement --resume TEAM-5
+  assert_rc "refuse redirected cache" "$?" 1
+fi
+assert_eq "parent cache untouched" "$(cat node_modules/.vite-temp/proof)" parent
 echo preserved > .claude/agent-state
 git add -f .claude/agent-state
 git -c user.email=t@t -c user.name=t commit -qm tracked

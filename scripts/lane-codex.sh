@@ -65,6 +65,7 @@ check_owner() {
   (( max == 0 || $(count_live_lanes "${repo%/*}") < max )) || reject "lane cap hit"
 }
 echo "Codex $mode $ticket in ${repo##*/} on $branch from $base"
+if (( implement )); then echo "Codex implementation sandbox: workspace-write"; fi
 if [[ "${WT_DRY_RUN:-}" == 1 ]]; then
   check_owner
   echo "wt[dry-run]: $slug under .claude/worktrees"
@@ -72,6 +73,10 @@ if [[ "${WT_DRY_RUN:-}" == 1 ]]; then
 fi
 for action in exec 'exec resume'; do
   help=$(codex $action --help 2>/dev/null) || reject "missing codex $action"
+  if (( implement )) && [[ "$action" == exec ]]; then
+    [[ "$help" == *--sandbox* && "$help" == *workspace-write* ]] ||
+      reject "codex exec needs --sandbox workspace-write"
+  fi
   [[ "$help" == *--json* ]] || reject "codex $action needs --json"
 done
 [[ "$help" == *SESSION_ID* ]] || reject "missing explicit resume support"
@@ -87,6 +92,7 @@ if [[ -n "${TMUX:-}" && "${WT_CODEX_FOREGROUND:-}" != 1 ]]; then
   launcher=$0
   [[ "$launcher" == /* ]] || launcher="$PWD/$launcher"
   launch=(--type "$type_prefix")
+  if (( implement )); then launch+=(--implement); fi
   if [[ "$mode" == resume ]]; then launch+=(--resume); else launch+=(--base "$base"); fi
   env_args=(-e "CODEX_HOME=${CODEX_HOME:-$HOME/.codex}")
   for key in HOME PATH TICKETS_DIR WT_ROOTS WT_MAX_LANES; do
@@ -113,6 +119,7 @@ done
 trap 'rmdir "$lock"' EXIT
 check_owner
 args=(exec)
+if (( implement )); then args+=(--sandbox workspace-write); fi
 if [[ "$mode" == resume ]]; then
   args+=(resume --json "$session" -)
 else
@@ -124,6 +131,15 @@ else
   args+=(--json -)
 fi
 cd "$lane"
+# Vite writes temporary configs under the nearest node_modules. A local
+# directory shadows the cache location without shadowing parent packages.
+if (( implement )) && [[ -f package.json ]]; then
+  for dir in node_modules node_modules/.vite-temp node_modules/.vite node_modules/.vitest-cache; do
+    [[ ! -L "$dir" ]] || reject "refusing linked cache path: $dir"
+    [[ -d "$dir" ]] || mkdir "$dir" || reject "cannot create $dir"
+    [[ -w "$dir" ]] || reject "not writable: $dir"
+  done
+fi
 if [[ -n "${WT_CODEX_PANE:-}" && "$WT_CODEX_PANE" == "${TMUX_PANE:-}" ]]; then
   printf '%s\n' "$ticket" > "$meta/tmux-window"
   printf '%s\n' "$repo" > "$meta/parent-cwd"
@@ -214,7 +230,9 @@ case "$result" in
   APPROVAL)
     state "WAITING:input:Codex approval required"
     echo "Inspect the request locally. After resolving it, resume from the original checkout:"
-    printf 'WT_AGENT=codex wt --type %q --resume %q\n' "$type_prefix" "$ticket"
+    option=""
+    if (( implement )); then option=" --implement"; fi
+    printf 'WT_AGENT=codex wt%s --type %q --resume %q\n' "$option" "$type_prefix" "$ticket"
     exit 2 ;;
   REVIEW) state "WAITING:review:Codex review required"; exit 2 ;;
   *) state "WAITING:verify:Codex evidence required"; exit 2 ;;
