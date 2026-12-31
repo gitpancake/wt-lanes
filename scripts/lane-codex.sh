@@ -99,7 +99,7 @@ if [[ -n "${TMUX:-}" && "${WT_CODEX_FOREGROUND:-}" != 1 ]]; then
     env_args+=(-e "$key=${!key-}")
   done
   pane=$(tmux new-window -d -P -F '#{pane_id}' -t "$target:" -n "$ticket" -c "$repo" \
-    "${env_args[@]}" -e WT_AGENT=codex -e WT_CODEX_FOREGROUND=1 -e WT_BASE= \
+    "${env_args[@]}" -e WT_AGENT=codex -e WT_DAG=0 -e WT_CODEX_FOREGROUND=1 -e WT_BASE= \
     -e WT_AGENT_CMD= -e WT_DRY_RUN= /bin/bash -c '
       tmux set-option -p -t "$TMUX_PANE" remain-on-exit on || exit 1
       export WT_CODEX_PANE="$TMUX_PANE"

@@ -40,7 +40,7 @@ def items(value):
     return [x.strip() for x in value.split(",") if x.strip()]
 
 
-def local_rows(epic):
+def local_rows(epic, briefs=None):
     edges = {}
     for line in epic.read_text().split("## Local notes")[0].splitlines():
         story = re.match(r"\s*\d+[.)]\s+(\d+)-", line)
@@ -56,6 +56,8 @@ def local_rows(epic):
         if number in rows or path.is_symlink():
             raise ValueError("Duplicate number or linked child")
         data = fields(path)
+        if briefs is not None:
+            briefs[number] = (path, data)
         touches = items(data.get("touches", ""))
         if any(p.startswith("/") or ".." in p.split("/") or re.search(r"[*?\[\]]", p)
                for p in touches):
@@ -68,10 +70,10 @@ def local_rows(epic):
     return rows
 
 
-def linear_rows(key):
+def linear_rows(key, scheduling=False):
     bridge = Path.home() / ".claude/scripts/linear-brief.py"
     query = """query Plan($id:String!, $cursor:String) {
-      issue(id:$id) { identifier children(first:100, after:$cursor) {
+      issue(id:$id) { identifier state { type } children(first:100, after:$cursor) {
         pageInfo { hasNextPage endCursor }
         nodes { identifier state { type } inverseRelations(first:100) {
           nodes { type issue { identifier } } pageInfo { hasNextPage }
@@ -86,6 +88,8 @@ def linear_rows(key):
         while True:
             parent = graphql(query, {"id": key, "cursor": cursor})["issue"]
             if parent["identifier"] != key:
+                raise ValueError()
+            if scheduling and parent["state"]["type"] not in ("unstarted", "started"):
                 raise ValueError()
             page = parent["children"]
             for child in page["nodes"]:
@@ -106,7 +110,7 @@ def linear_rows(key):
         raise ValueError("Linear lookup incomplete. Check the bridge, access and relation limits.") from None
 
 
-def load(target, root):
+def load(target, root, briefs=None):
     live = bool(ISSUE.fullmatch(target))
     if not live and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", target):
         raise ValueError("Expected an epic folder name or Linear identifier")
@@ -115,9 +119,9 @@ def load(target, root):
                if (fields(p).get("linear") == key if live else p.parent.name == key)]
     if len(matches) > 1 or (not live and not matches):
         raise ValueError("Expected one matching epic in TICKETS_DIR")
-    rows = local_rows(matches[0]) if matches else {}
+    rows = local_rows(matches[0], briefs) if matches else {}
     if live:
-        remote = linear_rows(key)
+        remote = linear_rows(key, scheduling=(briefs is not None))
         for row in rows.values():
             if row["id"] not in remote:
                 raise ValueError("Local and Linear child lists disagree")

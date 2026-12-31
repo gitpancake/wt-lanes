@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -eo pipefail
+source "$(dirname "$0")/harness.sh"
+unset TMUX TMUX_PANE WT_DAG WT_BASE WT_TYPE WT_AGENT_CMD WT_CODEX_FOREGROUND WT_DRY_RUN
+export HOME="$TEST_TMP/home" TICKETS_DIR="$TEST_TMP/tickets" WT_ROOTS="$(cd "$TEST_TMP" && pwd -P)"
+export WT_AGENT=codex PATH="$TEST_TMP/bin:$PATH" WT_MAX_LANES=2
+scripts="$HOME/.claude/scripts"
+epic="$TICKETS_DIR/epic"
+wt="$REPO_DIR/bin/wt"
+mkdir -p "$scripts" "$epic" "$TEST_TMP/bin"
+cp "$REPO_DIR/share/"{agent-select,lane-dirs}.sh "$HOME/.claude/"
+cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py} "$scripts/"
+ln -s "$WT_ROOTS" "$TEST_TMP/alias"
+export WT_ROOTS="$WT_ROOTS:$TEST_TMP/alias"
+git init -q -b main "$TEST_TMP/repo"
+cd "$TEST_TMP/repo"
+echo '{}' > package.json
+git add package.json
+git -c user.name=t -c user.email=t@t commit -qm base
+brief() {
+  printf -- '---\nlinear: TEAM-%s\nstatus: approved\ntouches: [%s]\n---\n**Repository** repo\n' "$1" "$2" > "$epic/$3.md"
+}
+brief 10 '' _epic
+brief 11 src/a 01-first
+brief 12 src/b 02-second
+brief 13 src/c 03-dependent
+brief 14 src/a/file 04-conflict
+cat > "$scripts/linear-brief.py" <<'PY'
+import os
+def graphql(query, variables):
+    assert query.lstrip().startswith("query") and variables["id"] == "TEAM-10"
+    page = dict(hasNextPage=False)
+    nodes = []
+    for i in range(11,15):
+        edges = ["TEAM-11"] if i == 13 else []
+        if os.getenv("CYCLE") and i == 11:
+            edges = ["TEAM-13"]
+        state = "completed" if os.getenv("COMPLETE") and i == 11 else "unstarted"
+        nodes.append(dict(identifier=f"TEAM-{i}", state=dict(type=state),
+            inverseRelations=dict(nodes=[dict(type="blocks", issue=dict(identifier=d)) for d in edges],pageInfo=page)))
+    return dict(issue=dict(identifier="TEAM-10", state=dict(type="started"), children=dict(nodes=nodes,pageInfo=page)))
+PY
+cat > "$TEST_TMP/bin/codex" <<'CLIENT'
+#!/usr/bin/env bash
+if [[ "$*" == *--help ]]; then echo '--json SESSION_ID --sandbox workspace-write'; exit 0; fi
+[[ "$*" == 'exec --sandbox workspace-write --json -' && -d node_modules/.vite-temp ]] || exit 9
+cat >/dev/null
+echo "${PWD##*/}" >> "$HOME/starts"
+for ((i=0; i<150; i++)); do
+  [[ $(wc -l < "$HOME/starts") -ge 2 ]] && break
+  sleep .05
+done
+[[ $(wc -l < "$HOME/starts") -eq 2 ]] || exit 8
+slug=${PWD##*/}
+echo '{"type":"thread.started","thread_id":"00000000-0000-0000-0000-0000000000'${slug:0:2}'"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"WT_DONE"}}'
+echo '{"type":"turn.completed"}'
+CLIENT
+chmod +x "$TEST_TMP/bin/codex"
+dag() { "$wt" --implement --dag --base main TEAM-10; }
+if "$wt" --dag TEAM-10; then exit 1; fi
+if WT_DAG=1 "$wt" --implement TEAM-10; then exit 1; fi
+if CYCLE=1 dag; then exit 1; fi
+sed 's/status: approved/status: open/' "$epic/02-second.md" > "$epic/tmp"
+mv "$epic/tmp" "$epic/02-second.md"
+out=$(WT_DRY_RUN=1 dag)
+assert_not_contains 'unapproved local child' "$out" 'would launch TEAM-12'
+brief 12 src/b 02-second
+out=$(WT_MAX_LANES=1 WT_DRY_RUN=1 dag)
+assert_contains 'first child selected' "$out" 'would launch TEAM-11'
+assert_not_contains 'cap applied' "$out" 'would launch TEAM-12'
+out=$(WT_DRY_RUN=1 dag)
+assert_contains 'independent second child' "$out" 'would launch TEAM-12'
+assert_not_contains 'dependency deferred' "$out" 'would launch TEAM-13'
+assert_not_contains 'path collision deferred' "$out" 'would launch TEAM-14'
+test ! -e .claude && test ! -e "$HOME/starts" || exit 1
+if [[ "${1:-}" == tmux ]]; then
+  socket="$TEST_TMP/socket"
+  tmux -S "$socket" -f /dev/null new-session -d -s scheduler 'sleep 120'
+  trap 'tmux -S "$socket" kill-server 2>/dev/null; rm -rf "$TEST_TMP"' EXIT
+  export TMUX="$socket,$(tmux -S "$socket" display-message -p '#{pid}'),0"
+  export TMUX_PANE=$(tmux display-message -t scheduler: -p '#{pane_id}')
+fi
+dag
+if [[ "${1:-}" == tmux ]]; then
+  dag
+  for ((i=0;i<150;i++)); do
+    [[ $(tmux list-panes -a -F '#{pane_dead}' | grep -c '^1$') == 2 ]] && break
+    sleep .05
+  done
+  assert_eq 'exactly two new panes' "$(tmux list-panes -a -F '#{pane_id}' | wc -l | tr -d ' ')" 3
+fi
+for child in 01-first 02-second; do
+  assert_eq "$child complete" "$(cat .claude/worktrees/$child/.claude/agent-state)" DONE
+done
+dag
+assert_eq 'repeat does not duplicate' "$(sort "$HOME/starts")" "$(printf '01-first\n02-second')"
+out=$(COMPLETE=1 WT_DRY_RUN=1 dag)
+assert_not_contains 'completion alone cannot unlock dependency' "$out" 'would launch TEAM-13'
+finish
+if [[ -z "${1:-}" ]]; then
+  bash "$REPO_DIR/tests/test-codex-dag.sh" tmux
+fi
