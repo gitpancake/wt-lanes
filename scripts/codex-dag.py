@@ -29,13 +29,10 @@ def passed(checks):
 def verified(lane, branch, ticket, base, cache):
     try:
         gc = cache["gc"]
-        pin = gc["snapshot"](lane)
-        if not pin or pin[2] != branch or not gc["clean"](lane):
+        pin = gc["resolution_pin"](lane, branch, ticket)
+        if not pin:
             return False
-        repo, head, _, created = pin
-        private = Path(gc["git"](lane, "rev-parse", "--absolute-git-dir"))
-        if (private / "wt-codex/thread").read_text().splitlines()[1] != f"{lane} {branch} {ticket}":
-            return False
+        repo, head, _, created, _ = pin
         # One bounded read per repository. Compare private branch names locally.
         if repo not in cache:
             cache[repo] = []
@@ -54,8 +51,8 @@ def verified(lane, branch, ticket, base, cache):
             merged = datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00"))
             oid = pr["mergeCommit"]["oid"]
             if merged.timestamp() >= int(created) and re.fullmatch("[0-9a-f]{40}", oid):
-                gc["git"](lane, "merge-base", "--is-ancestor", oid, base)
-                return gc["snapshot"](lane) == pin and gc["clean"](lane)
+                gc["git"](lane.parents[2], "merge-base", "--is-ancestor", oid, base)
+                return gc["resolution_pin"](lane, branch, ticket) == pin
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError):
         pass
     return False

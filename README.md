@@ -286,7 +286,7 @@ alone cannot authorize a Codex batch. Claude slice plans are unchanged.
 
 ### Resolve a batch after integration
 
-Update the local base and keep completed lanes until resolution. Run the
+Update the local base before resolution. Run the
 following after a merge or from an explicitly triggered event handler.
 
 ```bash
@@ -295,13 +295,21 @@ WT_AGENT=codex wt --implement --resolve --base main TEAM-100
 ```
 
 Each invocation recomputes one batch. A prerequisite needs Linear completion,
-a clean, idle DONE lane bound to the child, and a same-repository PR merged
+a clean, idle DONE lane or its Codex cleanup record, and a matching PR merged
 into main or master since lane creation. The branch and head must match and
 the merge commit must be in the selected base. The resolver reads the latest
 100 merged PRs once per repository using GitHub CLI. It requires at least one
 successful check, allows skipped checks and holds on pending review, failed
-checks or missing evidence. A removed lane or older PR can require manual
+checks or missing evidence. Older PRs can require manual
 verification and single-ticket handling.
+
+After successful Codex collection, wt-gc stores the head and lane creation
+time under a hashed name in `.git/wt-codex-merged/`. The name binds the
+repository, lane, branch and ticket. Resolution requires the original branch
+at that head with no other worktree using it. GitHub checks and base ancestry
+are verified again. Keep the local branch until resolution. Missing records,
+including manual removals and lanes collected before this feature, hold the
+chain for manual verification.
 
 Interrupted lanes and lanes awaiting approval, review or verification retain
 their paths. Inspect and address the reason before explicitly resuming a child
