@@ -53,6 +53,7 @@ out=$(tmux capture-pane -p -t "$pane")
 assert_contains 'activity visible' "$out" 'Running command'
 assert_contains 'approval visible' "$out" 'Codex approval required'
 assert_not_contains 'no private contents' "$out" PRIVATE
+assert_eq 'pane identifies its worktree' "$(tmux show-options -p -v -t "$pane" @wt_codex_lane)" "$(cd .claude/worktrees/demo && pwd -P)"
 assert_eq 'board label' "$(cat .claude/worktrees/demo/.claude/tmux-window)" TEAM-8
 assert_eq 'focus preserved' "$(tmux display-message -p -t here: '#{window_name}')" cockpit
 assert_eq 'other session untouched' "$(tmux list-windows -t other | wc -l | tr -d ' ')" 1

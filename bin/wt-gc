@@ -7,6 +7,7 @@
 #
 # Usage:
 #   wt-gc                    # default: 10h threshold, real run, logs to ~/.claude/logs/wt-gc.log
+#   wt-gc --codex-only       # only completed Codex lanes with verified merged heads
 #   wt-gc --dry-run          # report what would happen, change nothing
 #   wt-gc --hours 24         # custom threshold
 #   wt-gc --force            # skip dirty/unpushed safety checks (DANGEROUS)
@@ -42,6 +43,8 @@ DRY_RUN=0
 FORCE=0
 QUIET=0
 REAP_MERGED=0
+CODEX_ONLY=0
+codex_lanes=()
 NOTIFY_DIRTY_HOURS=120
 
 LOG_DIR="${WT_GC_LOG_DIR:-${HOME}/.claude/logs}"
@@ -49,10 +52,10 @@ LOG_FILE="${LOG_DIR}/wt-gc.log"
 NOTIFY_FILE="${LOG_DIR}/wt-gc-notify.log"
 LOG_MAX_BYTES="${WT_GC_LOG_MAX_BYTES:-262144}"
 NOTIFY_REPEAT_SECS=86400
-mkdir -p "$LOG_DIR"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --codex-only)           CODEX_ONLY=1; shift ;;
     --dry-run)              DRY_RUN=1; shift ;;
     --force)                FORCE=1; shift ;;
     --quiet)                QUIET=1; shift ;;
@@ -64,14 +67,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-(( DRY_RUN )) || rotate_log "$LOG_FILE" "$LOG_MAX_BYTES"
-(( DRY_RUN )) || rotate_log "$NOTIFY_FILE" "$LOG_MAX_BYTES"
+(( CODEX_ONLY )) || mkdir -p "$LOG_DIR"
+(( DRY_RUN || CODEX_ONLY )) || rotate_log "$LOG_FILE" "$LOG_MAX_BYTES"
+(( DRY_RUN || CODEX_ONLY )) || rotate_log "$NOTIFY_FILE" "$LOG_MAX_BYTES"
 THRESHOLD_SECS=$(( THRESHOLD_HOURS * 3600 ))
 NOTIFY_SECS=$(( NOTIFY_DIRTY_HOURS * 3600 ))
 NOW=$(date +%s)
 
 LAST_LOGGED="$LOG_DIR/wt-gc-last.tsv"
-[[ -f "$LOG_FILE" ]] || rm -f "$LAST_LOGGED"
+(( DRY_RUN || CODEX_ONLY )) || [[ -f "$LOG_FILE" ]] || rm -f "$LAST_LOGGED"
 
 is_new_lane_line() {
   local lane="$1" text="$2" max_age_secs="$3" key last_text last_at
@@ -195,7 +199,11 @@ clear_husk() {
 
 while read -r -u 3 lane_dir; do
   wt="$lane_dir/"
-  [[ -f "$lane_dir/.claude/codex-lane" ]] && continue
+  if [[ -f "$lane_dir/.claude/codex-lane" ]]; then
+    codex_lanes+=("$lane_dir")
+    continue
+  fi
+  (( CODEX_ONLY )) && continue
   if [[ "$wt" == */.claude/worktrees/*/ && ! -e "$wt.git" && ! -L "$wt.git" ]]; then
     considered=$((considered + 1))
     if clear_husk "$wt"; then removed=$((removed + 1)); else skipped=$((skipped + 1)); fi
@@ -309,6 +317,32 @@ while read -r -u 3 lane_dir; do
   fi
 done 3< <(list_lane_folders)
 
+# Nested projects can opt in without broadening the legacy collector's roots.
+if [[ "${WT_SKIP_CODEX_GC:-}" != 1 && -z "${WT_ROOTS:-}" && -f "$HOME/.claude/wt-codex-repos" ]]; then
+  while IFS= read -r project; do
+    [[ "$project" == /* && -d "$project/.git" ]] || continue
+    for candidate in "$project"/.claude/worktrees/*; do
+      [[ -f "$candidate/.claude/codex-lane" ]] && codex_lanes+=("$candidate")
+    done
+  done < "$HOME/.claude/wt-codex-repos"
+fi
+if (( ${#codex_lanes[@]} )) && [[ "${WT_SKIP_CODEX_GC:-}" != 1 ]]; then
+  helper="$HOME/.claude/scripts/codex-gc.py"
+  if [[ -f "$helper" ]]; then
+    summary=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" GIT_OPTIONAL_LOCKS=0 python3 -B "$helper" \
+      "$DRY_RUN" "$QUIET" "$REAP_MERGED" "$THRESHOLD_SECS" "${codex_lanes[@]}") || exit 1
+    if (( QUIET )); then
+      if [[ -n "$summary" ]]; then mkdir -p "$LOG_DIR"; log "$summary"; fi
+    elif [[ -n "$summary" ]]; then
+      printf '%s\n' "$summary"
+    fi
+  elif (( CODEX_ONLY )); then
+    echo "wt-gc: install the Codex cleanup helper" >&2
+    exit 1
+  fi
+fi
+(( CODEX_ONLY )) && exit 0
+
 # Prune stale worktree admin entries (refs to dirs that no longer exist).
 for root in "${ROOTS[@]}"; do
   for repo_dir in "$root"/*/ "$root"/.[!.]*/; do
@@ -317,7 +351,7 @@ for root in "${ROOTS[@]}"; do
   done
 done
 
-if (( considered == 0 )); then
+if (( considered == 0 && ${#codex_lanes[@]} == 0 )); then
   log "WARN considered=0 — no lanes visible under ${ROOTS[*]}. If run from launchd, /bin/bash likely lacks Full Disk Access (TCC blocks ~/Documents); grant it in System Settings or run wt-gc from a terminal."
   echo "wt-gc: WARN no lanes visible (TCC?) — see ~/.claude/logs/wt-gc.log" >&2
 fi
