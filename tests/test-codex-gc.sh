@@ -4,7 +4,7 @@ export HOME="$TEST_TMP/home" WT_ROOTS="$TEST_TMP/root" PATH="$TEST_TMP/bin:$PATH
 unset TMUX TMUX_PANE
 mkdir -p "$HOME/.claude/scripts" "$WT_ROOTS" "$TEST_TMP/bin"
 cp "$REPO_DIR/share/lane-dirs.sh" "$HOME/.claude/"
-cp "$REPO_DIR/scripts/codex-gc.py" "$HOME/.claude/scripts/" || exit 1
+cp "$REPO_DIR/scripts/"{codex-gc.py,lane_evidence.py} "$HOME/.claude/scripts/" || exit 1
 WT_ROOTS=$(cd "$WT_ROOTS" && pwd -P)
 repo="$(cd "$WT_ROOTS" && pwd -P)/demo"
 git init -q -b main "$repo"
@@ -38,9 +38,12 @@ gc() { "$REPO_DIR/bin/wt-gc" --codex-only --reap-merged "$@"; }
 echo "$repo" > "$HOME/.claude/wt-codex-repos"
 out=$(WT_ROOTS="" gc --dry-run)
 assert_contains 'exact merged head preview' "$out" 'would remove'
+out=$(CHECK=FAILURE gc --dry-run)
+assert_contains 'collection independent of checks' "$out" 'would remove'
 assert_no_dir 'no preview evidence' "$repo/.git/wt-codex-merged"
 assert_dir 'preview preserved' "$lane"
-MERGED='' gc
+out=$(MERGED='' gc)
+assert_contains 'lookup failure reason' "$out" 'merge lookup unavailable'
 assert_dir 'lookup failure' "$lane"
 MERGED=$(git rev-parse HEAD) gc --force
 assert_dir 'different head even with force' "$lane"
@@ -90,9 +93,10 @@ resolve_proof() {
 from pathlib import Path
 import runpy, sys
 scripts, lane, base, ticket = sys.argv[1:]
-gc = runpy.run_path(scripts + "/codex-gc.py")
+sys.path.insert(0, scripts)
+from lane_evidence import Merges
 dag = runpy.run_path(scripts + "/codex-dag.py")
-print(dag["verified"](Path(lane), "feature/team-5", ticket, base, {"gc":gc}))
+print(dag["resolution_hold"](Path(lane), "feature/team-5", ticket, base, Merges(details=True)) is None)
 PY
 }
 assert_eq 'resolve after collection' "$(resolve_proof)" True

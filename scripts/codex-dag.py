@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Launch one supervised batch. No retries, ticket updates or merge inference."""
-from datetime import datetime
 import fcntl
-import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +9,8 @@ import subprocess
 import sys
 import time
 
+import lane_evidence as evidence
+
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -18,7 +18,7 @@ def git(*args):
 
 def passed(checks):
     # Reject an empty or potentially truncated rollup.
-    if not 0 < len(checks) < 100:
+    if not isinstance(checks, list) or not 0 < len(checks) < 100:
         return False
     results = [c["state"] if "state" in c else
                c["conclusion"] if c["status"] == "COMPLETED" else None
@@ -26,42 +26,40 @@ def passed(checks):
     return "SUCCESS" in results and all(r in ("SUCCESS", "SKIPPED") for r in results)
 
 
-def verified(lane, branch, ticket, base, cache):
+def resolution_hold(lane, branch, ticket, base, merges):
+    """Return a hold reason, or None when this prerequisite can release its paths."""
     try:
-        gc = cache["gc"]
-        pin = gc["resolution_pin"](lane, branch, ticket)
+        pin = evidence.resolution_pin(lane, branch, ticket)
         if not pin:
-            return False
-        repo, head, _, created, _ = pin
-        # One bounded read per repository. Compare private branch names locally.
-        if repo not in cache:
-            cache[repo] = []
-            cache[repo] = json.loads(gc["run"](
-                "gh", "pr", "list", "--repo", "github.com/" + repo,
-                "--state", "merged", "--limit", "100", "--json",
-                "headRefOid,headRefName,baseRefName,isCrossRepository,mergedAt,"
-                "mergeCommit,reviewDecision,statusCheckRollup"))
-        for pr in cache[repo]:
-            if (pr["headRefOid"] != head or pr["headRefName"] != branch
-                    or pr["isCrossRepository"] is not False
-                    or pr["baseRefName"] not in ("main", "master")
-                    or pr["reviewDecision"] not in ("", None, "APPROVED")
-                    or not passed(pr["statusCheckRollup"])):
-                continue
-            merged = datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00"))
-            oid = pr["mergeCommit"]["oid"]
-            if merged.timestamp() >= int(created) and re.fullmatch("[0-9a-f]{40}", oid):
-                gc["git"](lane.parents[2], "merge-base", "--is-ancestor", oid, base)
-                return gc["resolution_pin"](lane, branch, ticket) == pin
+            return "missing or changed lane identity"
+        reason = "no matching same-repository merge for lane head and base"
+        for pr in merges.matching(pin):
+            if pr.get("headRefName") != branch:
+                reason = "PR branch mismatch"
+            elif "reviewDecision" not in pr:
+                reason = "review evidence unavailable"
+            elif pr["reviewDecision"] not in ("", None, "APPROVED"):
+                reason = "review approval missing"
+            elif not passed(pr.get("statusCheckRollup")):
+                reason = "checks failed or incomplete"
+            elif not evidence.integrated(lane.parents[2], pr, base):
+                reason = "merge not proven in selected base"
+            elif evidence.resolution_pin(lane, branch, ticket) != pin:
+                return "lane identity changed during verification"
+            else:
+                return None
+        return reason
+    except evidence.LookupUnavailable:
+        return "merge lookup unavailable"
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError):
-        pass
-    return False
+        return "lane or merge evidence unavailable"
 
 
 def select(plan, rows, briefs, repo, prefix, mode, base):
-    cache = {}
-    if mode == "resolve":
-        cache["gc"] = runpy.run_path(str(Path.home() / ".claude/scripts/codex-gc.py"))
+    # classify mutates its inputs. Keep tracker facts separate from local reservations.
+    rows = {number: dict(row) for number, row in rows.items()}
+    merges = evidence.Merges(details=True)
+    holds = {}
     if rows.keys() != briefs.keys():
         raise ValueError("Every child needs a local numbered brief")
     lanes = repo / ".claude/worktrees"
@@ -77,9 +75,10 @@ def select(plan, rows, briefs, repo, prefix, mode, base):
         if not plan["ISSUE"].fullmatch(row["id"]):
             raise ValueError("Expected linked child tickets")
         if row["status"] == "completed" and mode == "resolve":
-            if not verified(lanes / path.stem, branch, row["id"], base, cache):
+            reason = resolution_hold(lanes / path.stem, branch, row["id"], base, merges)
+            if reason:
+                holds[number] = reason
                 row["status"] = "started"
-                print(f"wt: {row['id']} merge unverified")
         elif (os.path.lexists(lanes / path.stem) or "refs/heads/" + branch in branches
                 or "refs/remotes/origin/" + branch in branches):
             # A checkout or reserved branch still owns its paths, even after DONE.
@@ -97,10 +96,11 @@ def select(plan, rows, briefs, repo, prefix, mode, base):
         changed = True
         while changed:
             changed = False
-            for row in rows.values():
+            for number, row in rows.items():
                 if row["status"] == "completed" and any(
                         rows.get(d, {}).get("status") != "completed" for d in row["needs"]):
                     row["status"] = "started"
+                    holds[number] = "prerequisite not verified"
                     changed = True
     children, batch = plan["classify"](rows)
     if any(row["cycle"] or row["missing"] for row in children):
@@ -108,6 +108,9 @@ def select(plan, rows, briefs, repo, prefix, mode, base):
     for row in children:
         if row["number"] not in batch:
             reason = row["status"] if row["state"] == "blocked" else row["state"]
+            if row["waiting"]:
+                reason = "waiting for " + ", ".join(row["waiting"])
+            reason = holds.get(row["number"], reason)
             print(f"wt: defer {row['id']} ({reason})", flush=True)
     return batch
 
