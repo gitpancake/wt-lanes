@@ -84,7 +84,12 @@ if [[ " $* " == *" --plan "* ]]; then
 fi
 
 source "$HOME/.claude/agent-select.sh"
-source "$HOME/.claude/lane-dirs.sh"
+# Never interpret a missing owner probe in an older install as a vacant lane.
+source "$HOME/.claude/lane-dirs.sh" || exit 1
+if ! declare -F lane_busy_pid >/dev/null; then
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-dirs.sh" || exit 1
+  declare -F lane_busy_pid >/dev/null || exit 1
+fi
 
 # ---- arg parse -------------------------------------------------------------
 
@@ -473,34 +478,10 @@ provision_deps() {
   ( cd "$wt" && bun install >/dev/null 2>&1 ) || true
 }
 
-live_claude_pid() {
-  local wt="${1%/}" f pid
-  for f in "$wt/.claude/agent-pid" "$wt/.claude/sessions/"*; do
-    [[ -f "$f" ]] || continue
-    if [[ "$f" == */agent-pid ]]; then pid=$(<"$f"); else pid=${f##*/}; fi
-    pid=${pid//[[:space:]]/}
-    [[ -n "$pid" && "$pid" != *[!0-9]* ]] || continue
-    kill -0 "$pid" 2>/dev/null || continue
-    if [[ -f "$wt/.claude/codex-lane" ]]; then printf '%s' "$pid"; return 0; fi
-    case "$(ps -o comm= -p "$pid" 2>/dev/null)" in
-      *claude*|pi|*/pi) printf '%s' "$pid"; return 0 ;;
-    esac
-  done
-  return 1
-}
-
 count_live_lanes() {
-  local lane count=0 prior
-  local -a counted=()
+  local lane count=0
   while IFS= read -r lane; do
-    live_claude_pid "$lane" >/dev/null || continue
-    # The current checkout root may be an alias of a configured root.
-    if [[ "${WT_AGENT:-}" == codex ]]; then
-      for prior in "${counted[@]:-}"; do
-        [[ "$prior" -ef "$lane" ]] && continue 2
-      done
-      counted+=("$lane")
-    fi
+    lane_busy_pid "$lane" >/dev/null || continue
     count=$((count + 1))
   done < <(list_lane_dirs "$@")
   echo "$count"
@@ -565,7 +546,7 @@ spawn_lane() {
     return 1
   fi
   local live_pid
-  if [[ -n "$existing_wt" ]] && live_pid=$(live_claude_pid "$existing_wt"); then
+  if [[ -n "$existing_wt" ]] && live_pid=$(lane_busy_pid "$existing_wt"); then
     echo "wt: branch '$s_branch' has a live agent (pid $live_pid) at $existing_wt — not starting a second one. Start a parallel lane with: wt ${s_slug}-round-2" >&2
     return 1
   fi
@@ -590,7 +571,7 @@ spawn_lane() {
   local max_lanes="${WT_MAX_LANES:-10}"
   if (( max_lanes > 0 )); then
     local active_lanes
-    active_lanes=$(count_live_lanes)
+    active_lanes=$(count_live_lanes "${repo%/*}")
     if (( active_lanes + spawned_this_run >= max_lanes )); then
       echo "wt: lane cap hit — $active_lanes running + $spawned_this_run spawned this run >= WT_MAX_LANES=$max_lanes. Wait for a lane to finish, or override: WT_MAX_LANES=$((active_lanes + spawned_this_run + 1)) wt ..." >&2
       return 1

@@ -23,7 +23,12 @@
 set -u
 
 source "$HOME/.claude/lane-windows.sh"
-source "$HOME/.claude/lane-dirs.sh"
+# Never interpret a missing owner probe in an older install as a vacant lane.
+source "$HOME/.claude/lane-dirs.sh" || exit 1
+if ! declare -F lane_busy_pid >/dev/null; then
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-dirs.sh" || exit 1
+  declare -F lane_busy_pid >/dev/null || exit 1
+fi
 
 days=7
 dry_run=0
@@ -58,10 +63,7 @@ while read -r -u 3 lane; do
   mtime=$(lane_mtime "$state_file")
   (( mtime > cutoff )) && continue
 
-  pid=$(head -n1 "$lane/.claude/agent-pid" 2>/dev/null || true)
-  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-    continue
-  fi
+  lane_busy_pid "$lane" >/dev/null && continue
 
   label=$(head -n1 "$lane/.claude/tmux-window" 2>/dev/null || true)
   if [[ -n "$label" ]] && printf '%s\n' "$open_windows" | grep -qx "$label"; then
@@ -92,9 +94,11 @@ while read -r -u 3 lane; do
     continue
   fi
 
+  lane_busy_pid "$lane" >/dev/null && continue
   tmp="$state_file.tmp.$$"
   printf '%s\n' "$resolved" > "$tmp" && mv -f "$tmp" "$state_file"
-  rm -f "$lane/.claude/tmux-paint" "$lane/.claude/agent-pid"
+  rm -f "$lane/.claude/tmux-paint"
+  [[ -e "$lane/.claude/agent-owner" ]] || rm -f "$lane/.claude/agent-pid"
   printf '[%s] %s: %s -> %s (%dd stale)\n' \
     "$(date '+%Y-%m-%d %H:%M:%S')" "$lane" "$state" "$resolved" "$age_days" >> "$log_file"
   printf 'swept %-55s %-28s -> %s (%dd)\n' \
