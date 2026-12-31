@@ -96,7 +96,8 @@ wt --resolve <TICKET>
 | `wt-gc --hours 24` | Uses a different age. |
 | `wt-gc --reap-merged` | Also removes any lane whose pull request is merged, whatever its age. |
 | `wt-gc --notify-dirty-hours 120` | Logs a notice for dirty lanes older than this. It does not remove them. |
-| `wt-gc --force` | Skips the clean-tree and unpushed-commits checks, so it can delete work. It still never removes a lane with a live agent. |
+| `wt-gc --codex-only` | Only check completed Codex worktrees. Combine with `--dry-run` to preview. |
+| `wt-gc --force` | For non-Codex lanes only, skips the clean-tree and unpushed-commits checks, so it can delete work. It still never removes a lane with a live agent. |
 | `wt-gc --quiet` | Prints nothing. It still writes `~/.claude/logs/wt-gc.log`. |
 
 `lane-sweeper [--dry-run] [--quiet]` kills runaway build processes inside lane worktrees. It only looks at processes on its own allowlist of build tools.
@@ -219,10 +220,32 @@ before shipping. Codex enforces the selected sandbox and tool policy.
 It discards raw client output, retaining a session binding in the worktree's
 private Git directory. Normal Codex history settings still apply.
 
-Unset `WT_AGENT` for new Claude lanes or select `pye`. Preserve the reserved
-worktree until inspected. To retire it, save wanted edits and manually remove
-the worktree with Git after clearing its untracked lane state. Removing the
-worktree also drops the resume binding. If the launch process was forcibly
+Unset `WT_AGENT` for new Claude lanes or select `pye`.
+
+### Cleanup after merge
+
+Run `./install.sh` to link the Python 3.9+ helper. Scheduled `wt-gc` runs
+include Codex lanes after the normal age threshold. No new daemon is needed.
+The opportunistic sweep during other client launches skips the GitHub check.
+Preview without waiting for the age threshold with
+`wt-gc --codex-only --reap-merged --dry-run`. Remove `--dry-run` to apply.
+
+Only a bound DONE checkout qualifies. Its exact tip must appear among the
+100 most recent merged same-repository GitHub PRs into main or master, with
+the merge no earlier than the lane. The published branch name can differ.
+GitHub, Git or tmux lookup failures leave the checkout intact. A live pane,
+agent PID file, Git lock, changed files or unknown ignored files block
+removal even with `--force`. Known lane metadata, TypeScript build info
+and recognized Vitest artifacts are disposable. Lock the worktree with
+`git worktree lock PATH` to retain it. Cleanup keeps the local branch but
+drops the worktree and resume binding. Only finished, single-pane windows
+tagged by the runner for that checkout are eligible for closing.
+
+For deeper projects, list absolute repository directories one per line in
+`~/.claude/wt-codex-repos`. An explicit `WT_ROOTS` overrides this list.
+Set `WT_SKIP_CODEX_GC=1` on the collector to disable Codex cleanup.
+
+If the launch process was forcibly
 killed, verify that no launch is active before removing an empty
 `~/.claude/wt-codex-start` lock directory. Never guess a missing session ID.
 

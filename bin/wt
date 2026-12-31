@@ -499,7 +499,7 @@ spawn_lane() {
   local is_gc_enabled=1
   [[ -n "${WT_SKIP_GC:-}" || "${WT_DRY_RUN:-}" == "1" ]] && is_gc_enabled=0
   if (( is_gc_enabled )) && command -v wt-gc >/dev/null 2>&1; then
-    wt-gc --quiet --hours 24 >/dev/null 2>&1 || true
+    WT_SKIP_CODEX_GC=1 wt-gc --quiet --hours 24 >/dev/null 2>&1 || true
   fi
 
   local agent_cmd="${WT_AGENT_CMD:-${WT_CLAUDE:-claude}}"

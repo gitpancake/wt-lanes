@@ -141,6 +141,7 @@ if (( implement )) && [[ -f package.json ]]; then
   done
 fi
 if [[ -n "${WT_CODEX_PANE:-}" && "$WT_CODEX_PANE" == "${TMUX_PANE:-}" ]]; then
+  tmux set-option -p -t "$WT_CODEX_PANE" @wt_codex_lane "$lane"
   printf '%s\n' "$ticket" > "$meta/tmux-window"
   printf '%s\n' "$repo" > "$meta/parent-cwd"
 fi
