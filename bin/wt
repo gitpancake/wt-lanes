@@ -2,7 +2,7 @@
 # wt — spin up a worktree lane in one command.
 #
 # Usage:
-#   WT_AGENT=codex wt [--resume] TEAM-123          # one supervised foreground turn
+#   WT_AGENT=codex wt [--resume] TEAM-123          # one supervised turn, new window in tmux
 #   wt [--type <prefix>] <task-slug-or-ticket>     # single lane (default)
 #   wt --branch <name> [--type ...] <slug>         # single lane on an existing branch (e.g. a PR head)
 #   wt --base <ref> [--type ...] <slug>            # base the new lane branch on <ref> (default: origin default branch)

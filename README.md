@@ -169,13 +169,23 @@ ticket sync, automatic handoff and cleanup.
 ```bash
 WT_AGENT=codex WT_DRY_RUN=1 wt --base main TEAM-123
 WT_AGENT=codex wt --base main TEAM-123
-# In a separate terminal or tmux pane
+# In the same tmux session, or a second terminal outside tmux
 WT_AGENT=codex wt --base main TEAM-124
 # After inspecting the stop and resolving any blocker
 WT_AGENT=codex wt --resume TEAM-123
 ```
 
-Each command runs one foreground turn under the installed Codex configuration.
+In tmux each launch or resume opens a ticket-named window in the calling
+session and keeps focus on the current window. The launcher returns after
+opening the window. Check the lane board or pane for the actual outcome.
+Activity labels show command, edit and tool events without printing raw
+commands or model output. Approval stops the turn. Inspect the request in
+local Codex history and resolve it before resuming from the original checkout.
+The finished pane stays available for inspection until you close it.
+
+Outside tmux, or with `WT_CODEX_FOREGROUND=1`, the caller waits for one
+turn and receives its exit code. Use this mode for scripts that need to
+wait for completion. All modes use the installed Codex configuration.
 The checkout uses the same brief slug as Claude and Pye, so each client
 reserves the same directory for that ticket. Keep the brief filename and
 slug stable until cleanup. The default branch for TEAM-123 is
@@ -205,7 +215,7 @@ killed, verify that no launch is active before removing an empty
 Offline dry-run medians over 12 local launches per path with a fixture repo
 and fetch disabled were 93 ms for the previous Claude launcher, 97 ms for
 Claude and 114 ms for Codex. These measurements exclude model startup.
-The foreground shell streams one client through jq with no periodic checks
+The supervisor streams one client through jq with no periodic checks
 or added idle processes after exit. The fake-client test covers two concurrent
 tickets, interrupted execution and explicit recovery. Separate simulated Claude and
 Pye clients respected the reserved checkout and the shared concurrency cap.
