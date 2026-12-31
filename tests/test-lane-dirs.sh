@@ -33,6 +33,8 @@ PY
 
 unset WT_ROOTS
 default_shell=$(shell_lanes)
+batch_roots=$(HOME="$fake_home" bash -c 'source "$1"; lane_roots' _ "$REPO_DIR/share/lane-dirs.sh")
+assert_eq "batch uses the same default roots" "$(WT_ROOTS="$batch_roots" shell_lanes)" "$default_shell"
 assert_contains "default roots list a dot-folder repo lane" "$default_shell" "$fake_home/.dotrepo/.claude/worktrees/dot-lane"
 assert_contains "default roots list a plain repo under HOME" "$default_shell" "$fake_home/plain/.claude/worktrees/plain-lane"
 assert_contains "default roots list a Documents/code repo lane" "$default_shell" "$fake_home/Documents/code/repo/.claude/worktrees/code-lane"

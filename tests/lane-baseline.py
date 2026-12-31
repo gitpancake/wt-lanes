@@ -30,8 +30,21 @@ def fixture(base):
     for p in (ROOT / "scripts").glob("*"):
         if p.is_file():
             shutil.copy(p, scripts)
-    (scripts / "linear-brief.py").write_text("""
-import os
+    (scripts / "linear-brief.py").write_text(r"""
+from pathlib import Path
+import os, types
+TICKETS_ROOT = Path(os.environ["TICKETS_DIR"]).resolve()
+def project_and_area(path):
+    return "Example", "area"
+def split_frontmatter(text):
+    header, body = text[4:].split("\n---\n", 1)
+    return header.splitlines(), body
+def split_body(body):
+    return "Example", body, ""
+def project_item(project, lines, title, description):
+    return dict(version=1, tracker_id=lines[0].split()[1], repository="repo",
+                implementation_approved="implementation-grant: fixture" in lines)
+work_item = types.SimpleNamespace(project_item=project_item)
 def graphql(query, variables):
     assert query.strip().startswith("query")
     with open(os.environ["LOG"], "a") as out:
@@ -80,7 +93,7 @@ def measure(base, results):
         for n in range(5):
             stem = f"{n:02}-child{prefix}" if n else "_epic"
             (tickets / (stem+".md")).write_text(
-                f"---\nlinear: TEAM-{prefix}{n}\nstatus: approved\ntouches: [src/{n}]\n"
+                f"---\nlinear: TEAM-{prefix}{n}\nstatus: approved\nimplementation-grant: fixture\ntouches: [src/{n}]\n"
                 "---\n**Repository** repo\n")
         child = "TEAM-"+prefix+"1"
         for op, args in (

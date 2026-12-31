@@ -490,9 +490,15 @@ count_live_lanes() {
 if [[ "${WT_AGENT:-}" == codex ]]; then
   if [[ "$mode" == dag || "$mode" == resolve ]]; then
     base=$(git rev-parse --verify --end-of-options "$lane_base_ref^{commit}") || exit 1
-    export TICKETS_DIR
+    WT_ROOTS=$(lane_roots) || exit 1
+    export TICKETS_DIR WT_ROOTS
     exec python3 -B "$HOME/.claude/scripts/codex-dag.py" "$0" "$repo" "$ticket" "$ticket_file" \
       "$mode" "$base" "$type_prefix" "$(count_live_lanes "${repo%/*}")"
+  fi
+  if [[ -n "${WT_BATCH_PIN:-}" ]]; then
+    [[ "$mode" == single && "$implement" == 1 && -n "$base_override" ]] ||
+      { echo "wt: invalid batch invocation" >&2; exit 1; }
+    export TICKETS_DIR
   fi
   source "$HOME/.claude/scripts/lane-codex.sh"
   exit 0

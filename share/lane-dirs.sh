@@ -5,9 +5,20 @@
 # or $HOME/Documents/code:$HOME. Each root is scanned one level deep, dot-folders
 # included. tmux/agent-board.py mirrors this in collect_root_lanes; keep them equal.
 
-list_lane_folders() {
-  local roots root repo lane
+# Populate the caller's local roots array (Bash 3.2).
+lane_read_roots() {
   IFS=':' read -r -a roots <<< "${WT_ROOTS:-$HOME/Documents/code:$HOME}"
+}
+
+lane_roots() {
+  local roots IFS=:
+  lane_read_roots
+  printf '%s\n' "${roots[*]}"
+}
+
+list_lane_folders() {
+  local root repo lane roots
+  lane_read_roots
   for root in "${roots[@]}" "$@"; do
     [[ -n "$root" ]] || continue
     root=${root%/}

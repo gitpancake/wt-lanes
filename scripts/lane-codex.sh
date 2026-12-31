@@ -6,20 +6,27 @@ for tool in codex jq; do
   command -v "$tool" >/dev/null || reject "missing $tool"
 done
 [[ -f "$ticket_file" && "$ticket_file" == /* ]] || reject "expected an absolute brief path"
-matches=$(grep -rlE "^linear:[[:space:]]+$ticket[[:space:]]*$" "$TICKETS_DIR" --include='*.md') || reject "cannot verify ticket"
-[[ "$matches" == "$ticket_file" ]] || reject "ambiguous ticket"
-awk -v id="$ticket" '
-  NR==1 && $0!="---" {exit 1}
-  NR>1 && $0=="---" {closed=1;exit}
-  $1=="linear:" && $2==id {found=1}
-  $1=="status:" && $2~/^(approved|in-progress)$/ {ready=1}
-  END {if (!(closed && ready && found)) exit 1}
+validate_brief() {
+  if [[ -n "${WT_BATCH_PIN:-}" ]]; then
+    python3 -B "$HOME/.claude/scripts/work_admission.py" "$repo" "$ticket" "$ticket_file" \
+      "$slug" "$branch" "$base" || reject "batch admission failed"
+    return
+  fi
+  matches=$(grep -rlE "^linear:[[:space:]]+$ticket[[:space:]]*$" "$TICKETS_DIR" --include='*.md') || reject "cannot verify ticket"
+  [[ "$matches" == "$ticket_file" ]] || reject "ambiguous ticket"
+  awk -v id="$ticket" '
+    NR==1 && $0!="---" {exit 1}
+    NR>1 && $0=="---" {closed=1;exit}
+    $1=="linear:" && $2==id {found=1}
+    $1=="status:" && $2~/^(approved|in-progress)$/ {ready=1}
+    END {if (!(closed && ready && found)) exit 1}
 ' "$ticket_file" || reject "brief must be approved or in-progress"
-project=$(grep -F '**Repository**' "$ticket_file") || reject "missing brief repository"
-pilot='^ · [*][*]Pilot step[*][*] [0-9]+ [(][A-Z]+[0-9]+[)]$'
-expected="**Repository** ${repo##*/}"
-[[ "$project" == "$expected" || ( "$project" == "$expected"* && "${project#"$expected"}" =~ $pilot ) ]] ||
-  reject "brief repository mismatch"
+  project=$(grep -F '**Repository**' "$ticket_file") || reject "missing brief repository"
+  pilot='^ · [*][*]Pilot step[*][*] [0-9]+ [(][A-Z]+[0-9]+[)]$'
+  expected="**Repository** ${repo##*/}"
+  [[ "$project" == "$expected" || ( "$project" == "$expected"* && "${project#"$expected"}" =~ $pilot ) ]] ||
+    reject "brief repository mismatch"
+}
 [[ ! -L "$repo/.claude" && ! -L "$wt_dir" ]] || reject "unsafe worktree root"
 # All clients must reserve the same path even for a filename-based slug.
 [[ "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || reject "invalid brief slug"
@@ -31,6 +38,12 @@ if [[ "$mode" == resume ]]; then
   base=$(git -C "$lane" rev-parse HEAD) || reject "missing lane"
 else
   base=$(git rev-parse --verify --end-of-options "$lane_base_ref^{commit}") || reject "invalid base"
+fi
+# A foreground batch supervisor verifies the grant under the admission lock
+# and again before dispatch. Previews and tmux parents exit before that lock.
+if [[ -z "${WT_BATCH_PIN:-}" || "${WT_DRY_RUN:-}" == 1 ||
+      ( -n "${TMUX:-}" && "${WT_CODEX_FOREGROUND:-}" != 1 ) ]]; then
+  validate_brief
 fi
 max=${WT_MAX_LANES:-10}
 [[ "$max" =~ ^(0|[1-9][0-9]*)$ ]] || reject "invalid lane limit"
@@ -95,7 +108,7 @@ if [[ -n "${TMUX:-}" && "${WT_CODEX_FOREGROUND:-}" != 1 ]]; then
   if (( implement )); then launch+=(--implement); fi
   if [[ "$mode" == resume ]]; then launch+=(--resume); else launch+=(--base "$base"); fi
   env_args=(-e "CODEX_HOME=${CODEX_HOME:-$HOME/.codex}")
-  for key in HOME PATH TICKETS_DIR WT_ROOTS WT_MAX_LANES; do
+  for key in HOME PATH TICKETS_DIR WT_ROOTS WT_MAX_LANES WT_BATCH_PIN AGENT_TICKETS_ROOT AGENT_CONFIG_ROOT; do
     env_args+=(-e "$key=${!key-}")
   done
   pane=$(tmux new-window -d -P -F '#{pane_id}' -t "$target:" -n "$ticket" -c "$repo" \
@@ -118,6 +131,7 @@ for ((attempt=0; ; attempt++)); do
 done
 trap 'rmdir "$lock"' EXIT
 check_owner
+if [[ -n "${WT_BATCH_PIN:-}" ]]; then validate_brief; fi
 args=(exec)
 if (( implement )); then args+=(--sandbox workspace-write); fi
 if [[ "$mode" == resume ]]; then
@@ -144,6 +158,10 @@ if [[ -n "${WT_CODEX_PANE:-}" && "$WT_CODEX_PANE" == "${TMUX_PANE:-}" ]]; then
   tmux set-option -p -t "$WT_CODEX_PANE" @wt_codex_lane "$lane"
   printf '%s\n' "$ticket" > "$meta/tmux-window"
   printf '%s\n' "$repo" > "$meta/parent-cwd"
+fi
+if [[ -n "${WT_BATCH_PIN:-}" ]]; then
+  validate_brief
+  unset WT_BATCH_PIN
 fi
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
 store=${private%/*}
