@@ -42,7 +42,9 @@ Three roles in the system:
 1. **The state file is the contract.** Every reader assumes it follows the
    vocab in `share/agent-state-vocab.md`. New states require updates in
    vocab + every reader.
-2. **Hooks are the only writers.** Exceptions are the lane's deliberate
+2. **State writers.** For explicitly selected Codex lanes, the foreground
+   supervisor in `scripts/lane-codex.sh` writes ACTIVE, tagged WAITING and
+   DONE and repaints the lane. Claude and Pye use hooks. Exceptions are the lane's deliberate
    final tool calls — `lane-pause.sh` (WAITING), `lane-done.sh` (DONE),
    `lane-handoff.sh` (HANDOFF:<doc>) — and the Stop-chain hooks preserve
    those states instead of clobbering them to IDLE/precheck verdicts.

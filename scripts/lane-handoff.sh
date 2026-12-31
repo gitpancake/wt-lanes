@@ -58,6 +58,7 @@ if [[ -z "${CLAUDE_PROJECT_DIR:-}" ]]; then
 fi
 export CLAUDE_PROJECT_DIR
 dir="$CLAUDE_PROJECT_DIR"
+[[ ! -f "$dir/.claude/codex-lane" ]] || { echo "Codex requires explicit wt --resume" >&2; exit 1; }
 mkdir -p "$dir/.claude"
 state_file="$dir/.claude/agent-state"
 # Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.

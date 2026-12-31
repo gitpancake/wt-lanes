@@ -55,6 +55,7 @@ resolve_doc() {
 
 revive_one() {
   local dir=${1%/} explicit=${2:-} doc label prompt agent_cmd lane_cmd
+  [[ "${WT_AGENT:-}" != codex && ! -f "$dir/.claude/codex-lane" ]] || { echo "Use WT_AGENT=codex wt --resume TICKET" >&2; return 1; }
 
   [[ -d "$dir" ]] || { printf 'lane-revive: no such worktree: %s\n' "$dir" >&2; return 1; }
 
