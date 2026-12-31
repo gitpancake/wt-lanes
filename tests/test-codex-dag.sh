@@ -9,7 +9,7 @@ epic="$TICKETS_DIR/epic"
 wt="$REPO_DIR/bin/wt"
 mkdir -p "$scripts" "$epic" "$TEST_TMP/bin"
 cp "$REPO_DIR/share/"{agent-select,lane-dirs}.sh "$HOME/.claude/"
-cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py,codex-gc.py} "$scripts/"
+cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py,lane_evidence.py} "$scripts/"
 ln -s "$WT_ROOTS" "$TEST_TMP/alias"
 export WT_ROOTS="$WT_ROOTS:$TEST_TMP/alias"
 git init -q -b main "$TEST_TMP/repo"
@@ -35,7 +35,7 @@ def graphql(query, variables):
         edges = ["TEAM-11"] if i == 13 else []
         if os.getenv("CYCLE") and i == 11:
             edges = ["TEAM-13"]
-        state = "completed" if os.getenv("COMPLETE") and i == 11 else "unstarted"
+        state = "completed" if os.getenv("COMPLETE") and (i == 11 or (i == 12 and os.getenv("BOTH"))) else "unstarted"
         nodes.append(dict(identifier=f"TEAM-{i}", state=dict(type=state),
             inverseRelations=dict(nodes=[dict(type="blocks", issue=dict(identifier=d)) for d in edges],pageInfo=page)))
     return dict(issue=dict(identifier="TEAM-10", state=dict(type="started"), children=dict(nodes=nodes,pageInfo=page)))
@@ -108,11 +108,19 @@ cat > "$TEST_TMP/bin/gh" <<'GH'
 import json,os,sys
 assert sys.argv[1:5] == ["pr","list","--repo","github.com/example/demo"]
 assert "team-11" not in " ".join(sys.argv).lower()
+assert sys.argv[5:9] == ["--state", "merged", "--limit", "100"]
+with open(os.path.join(os.environ["HOME"], "lookups"), "a") as log:
+    print("lookup", file=log)
+if os.getenv("LOOKUP_FAIL"):
+    sys.exit(1)
 head=os.environ["HEAD_OID"]
-print(json.dumps([dict(headRefOid=head,headRefName="feature/team-11",baseRefName="main",
-    isCrossRepository=False,mergedAt="2099-01-01T00:00:00Z",mergeCommit=dict(oid=os.environ["MERGE_OID"]),
+pr=dict(headRefOid=head,headRefName=os.getenv("PR_BRANCH","feature/team-11"),baseRefName=os.getenv("TARGET","main"),
+    isCrossRepository=bool(os.getenv("FORK_PR")),mergedAt="2099-01-01T00:00:00Z",mergeCommit=dict(oid=os.environ["MERGE_OID"]),
     reviewDecision=os.getenv("REVIEW","APPROVED"),
-    statusCheckRollup=[dict(status="COMPLETED",conclusion=os.getenv("CHECK","SUCCESS"))])]))
+    statusCheckRollup=[dict(status="COMPLETED",conclusion=os.getenv("CHECK","SUCCESS"))])
+if os.getenv("OMIT_REVIEW"):
+    del pr["reviewDecision"]
+print(json.dumps([pr]))
 GH
 chmod +x "$TEST_TMP/bin/gh"
 export MERGE_OID="$HEAD_OID"
@@ -121,13 +129,46 @@ held() {
   assert_not_contains "$1" "$out" 'would launch TEAM-13'
 }
 held 'stale base'
+assert_contains 'base hold reason' "$out" 'merge not proven in selected base'
+: > "$HOME/lookups"
+BOTH=1 LOOKUP_FAIL=1 held 'lookup failure'
+assert_contains 'first lookup hold' "$out" 'TEAM-11 (merge lookup unavailable)'
+assert_contains 'second lookup hold' "$out" 'TEAM-12 (merge lookup unavailable)'
+assert_eq 'one failed lookup per repository' "$(cat "$HOME/lookups")" lookup
+: > "$HOME/lookups"
+BOTH=1 held 'two completed lanes'
+assert_eq 'one successful lookup per repository' "$(cat "$HOME/lookups")" lookup
 git merge --ff-only "$HEAD_OID"
 CHECK=FAILURE held 'failed CI'
+assert_contains 'check hold reason' "$out" 'checks failed or incomplete'
+out=$(REVIEW='' WT_DRY_RUN=1 resolve)
+assert_contains 'no review requirement' "$out" 'would launch TEAM-13'
+OMIT_REVIEW=1 held 'missing review field'
+assert_contains 'missing field reason' "$out" 'review evidence unavailable'
+REVIEW=REVIEW_REQUIRED held 'required review'
+assert_contains 'review hold reason' "$out" 'review approval missing'
+PR_BRANCH=feature/other held 'different branch'
+assert_contains 'branch hold reason' "$out" 'PR branch mismatch'
+TARGET=dev held 'different target'
+FORK_PR=1 held 'fork PR'
 brief 15 docs 05-independent
 out=$(EXTRA=1 CHECK=FAILURE WT_DRY_RUN=1 resolve)
 assert_contains 'failed chain permits independent work' "$out" 'would launch TEAM-15'
 assert_not_contains 'failed chain retains ownership' "$out" 'would launch TEAM-14'
 mv "$epic/05-independent.md" "$TEST_TMP/deferred.md"
+COMPLETE=1 CHECK=FAILURE python3 -B - "$scripts" <<'PYTHON'
+from copy import deepcopy
+from pathlib import Path
+import os, runpy, sys
+sys.path.insert(0, sys.argv[1])
+plan = runpy.run_path(sys.argv[1] + "/epic-plan.py")
+dag = runpy.run_path(sys.argv[1] + "/codex-dag.py")
+briefs = {}
+_, rows = plan["load"]("TEAM-10", Path(os.environ["TICKETS_DIR"]), briefs)
+original = deepcopy(rows)
+dag["select"](plan, rows, briefs, Path.cwd(), "feature", "resolve", "main")
+assert rows == original, "scheduling changed tracker data"
+PYTHON
 REVIEW=CHANGES_REQUESTED held 'review pending'
 HEAD_OID=$(git rev-parse HEAD^) held 'different head'
 for reason in input review verify; do
