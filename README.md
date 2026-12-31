@@ -161,7 +161,8 @@ The pause codes are listed in [`share/agent-state-vocab.md`](share/agent-state-v
 Run `./install.sh` to link the runner. Use a trusted checkout and an absolute
 `TICKETS_DIR` containing a unique Markdown brief with frontmatter
 `linear: TEAM-123`, `status: approved` or `status: in-progress`, and a body
-line `**Repository** repo-name` matching the checkout directory. Refresh and
+line `**Repository** repo-name` matching the checkout directory. An optional suffix such as
+` · **Pilot step** 7 (R2)` is accepted. Refresh and
 verify the local base first. The runner skips fetch, dependency installation,
 ticket sync, automatic handoff and cleanup.
 

@@ -13,6 +13,7 @@ git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 for id in 1 2 3; do
   printf -- '---\nlinear: TEAM-%s\nstatus: approved\n---\n**Repository** repo\n' "$id" > "$TICKETS_DIR/$id.md"
 done
+printf -- '---\nlinear: TEAM-4\nstatus: in-progress\n---\n**Repository** repo · **Pilot step** 7 (R2)\n' > "$TICKETS_DIR/4.md"
 cat > "$TEST_TMP/bin/codex" <<'CLIENT'
 #!/usr/bin/env bash
 echo called >> "$HOME/calls"
@@ -37,6 +38,11 @@ CLIENT
 chmod +x "$TEST_TMP/bin/codex"
 WT_DRY_RUN=1 "$wt" TEAM-1 || fail dry resolve
 [[ ! -e "$HOME/calls" && ! -e .claude ]] || fail dry mutation
+WT_DRY_RUN=1 "$wt" TEAM-4
+assert_rc "pilot step metadata" "$?" 0
+echo '**Repository** repo' >> "$TICKETS_DIR/4.md"
+WT_DRY_RUN=1 "$wt" TEAM-4
+assert_rc "ambiguous repository" "$?" 1
 OLD=1 "$wt" TEAM-1 && fail missing capability
 assert_no_dir "missing capability before checkout" .claude
 git branch feature/team-3
@@ -73,4 +79,14 @@ cp "$second/wt-codex/thread" "$first/wt-codex/thread"
 "$wt" --resume TEAM-1 && fail wrong session
 git -C "$lane" switch -qc changed
 "$wt" --resume TEAM-1 && fail wrong branch
+echo preserved > .claude/agent-state
+git add -f .claude/agent-state
+git -c user.email=t@t -c user.name=t commit -qm tracked
+"$wt" --type fix TEAM-3
+assert_rc "tracked scratch rejected" "$?" 1
+assert_no_dir "no checkout with tracked state" .claude/worktrees/team-3
+git -C .claude/worktrees/team-2 add -f .claude/agent-state
+"$wt" --resume TEAM-2
+assert_rc "tracked state stops resume" "$?" 1
+assert_eq "tracked state preserved" "$(cat .claude/worktrees/team-2/.claude/agent-state)" "WAITING:input:Codex approval required"
 finish

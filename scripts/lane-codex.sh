@@ -15,7 +15,11 @@ awk -v id="$ticket" '
   $1=="status:" && $2~/^(approved|in-progress)$/ {ready=1}
   END {if (!(closed && ready && found)) exit 1}
 ' "$ticket_file" || reject "brief must be approved or in-progress"
-[[ "$(grep -F '**Repository**' "$ticket_file")" == "**Repository** ${repo##*/}" ]] || reject "brief repository mismatch"
+project=$(grep -F '**Repository**' "$ticket_file") || reject "missing brief repository"
+pilot='^ · [*][*]Pilot step[*][*] [0-9]+ [(][A-Z]+[0-9]+[)]$'
+expected="**Repository** ${repo##*/}"
+[[ "$project" == "$expected" || ( "$project" == "$expected"* && "${project#"$expected"}" =~ $pilot ) ]] ||
+  reject "brief repository mismatch"
 [[ ! -L "$repo/.claude" && ! -L "$wt_dir" ]] || reject "unsafe worktree root"
 lane="$wt_dir/$ticket_lower"
 branch="$type_prefix/$ticket_lower"
@@ -30,12 +34,14 @@ max=${WT_MAX_LANES:-10}
 [[ "$max" =~ ^(0|[1-9][0-9]*)$ ]] || reject "invalid lane limit"
 session=""
 uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+state_files=(.claude/agent-state .claude/agent-pid .claude/codex-lane .claude/tmux-paint)
 check_lane() {
   [[ -d "$lane" && ! -L "$lane" && ! -L "$meta" && -f "$lane/.git" &&
      "$(git -C "$lane" branch --show-current)" == "$branch" &&
      "$(git -C "$lane" rev-parse --show-toplevel)" == "$lane" ]] || reject "wrong worktree or branch"
   local file
-  for file in codex-lane agent-state agent-pid; do
+  [[ -z "$(git -C "$lane" ls-files -- "${state_files[@]}")" ]] || reject "tracked lane state"
+  for file in codex-lane agent-state agent-pid tmux-paint; do
     [[ ! -L "$meta/$file" ]] || reject "unsafe state path"
   done
   private="$(git -C "$lane" rev-parse --absolute-git-dir)/wt-codex"
@@ -49,6 +55,7 @@ check_owner() {
       reject "invalid session binding"
     if live_claude_pid "$lane" >/dev/null; then reject "lane already running"; fi
   else
+    [[ -z "$(git -C "$repo" ls-tree --name-only "$base" -- "${state_files[@]}")" ]] || reject "tracked lane state"
     [[ ! -e "$lane" && ! -L "$lane" ]] || reject "worktree already exists"
     if git show-ref --verify --quiet "refs/heads/$branch" ||
        git show-ref --verify --quiet "refs/remotes/origin/$branch"; then reject "branch already exists"; fi
@@ -82,7 +89,6 @@ if [[ "$mode" == resume ]]; then
 else
   git worktree add --quiet -b "$branch" "$lane" "$base"
   check_lane
-  [[ -z "$(git -C "$lane" ls-files -- .claude/agent-state .claude/agent-pid .claude/codex-lane)" ]] || reject "tracked lane state"
   mkdir -p "$meta"
   mkdir "$private"
   touch "$meta/codex-lane"
