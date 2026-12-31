@@ -280,9 +280,34 @@ again. Foreground mode waits for the batch. In tmux, inspect each window
 for its outcome. Repeating the command skips reserved children. Failed
 admission can leave earlier children running. Inspect those lanes first.
 There is no background scheduler, automatic retry, ticket update, push or
-merge. Children with prerequisites stay deferred pending verified merge
-support, even when Linear marks the prerequisite complete. `WT_DAG=1`
+merge. The initial batch defers children with prerequisites, even when Linear
+marks the prerequisite complete. `WT_DAG=1`
 alone cannot authorize a Codex batch. Claude slice plans are unchanged.
+
+### Resolve a batch after integration
+
+Update the local base and keep completed lanes until resolution. Run the
+following after a merge or from an explicitly triggered event handler.
+
+```bash
+WT_AGENT=codex WT_DRY_RUN=1 wt --implement --resolve --base main TEAM-100
+WT_AGENT=codex wt --implement --resolve --base main TEAM-100
+```
+
+Each invocation recomputes one batch. A prerequisite needs Linear completion,
+a clean, idle DONE lane bound to the child, and a same-repository PR merged
+into main or master since lane creation. The branch and head must match and
+the merge commit must be in the selected base. The resolver reads the latest
+100 merged PRs once per repository using GitHub CLI. It requires at least one
+successful check, allows skipped checks and holds on pending review, failed
+checks or missing evidence. A removed lane or older PR can require manual
+verification and single-ticket handling.
+
+Interrupted lanes and lanes awaiting approval, review or verification retain
+their paths. Inspect and address the reason before explicitly resuming a child
+with `WT_AGENT=codex wt --implement --resume TEAM-101`. Repeat resolution
+after integration. Independent approved children remain eligible. No event
+listener is installed and resolution never retries an existing lane.
 
 ### Cleanup after merge
 
