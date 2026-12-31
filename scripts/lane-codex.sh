@@ -36,14 +36,14 @@ max=${WT_MAX_LANES:-10}
 [[ "$max" =~ ^(0|[1-9][0-9]*)$ ]] || reject "invalid lane limit"
 session=""
 uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-state_files=(.claude/agent-state .claude/agent-pid .claude/codex-lane .claude/tmux-paint .claude/tmux-window .claude/parent-cwd)
+state_files=(.claude/agent-state .claude/agent-pid .claude/agent-owner .claude/codex-lane .claude/tmux-paint .claude/tmux-window .claude/parent-cwd)
 check_lane() {
   [[ -d "$lane" && ! -L "$lane" && ! -L "$meta" && -f "$lane/.git" &&
      "$(git -C "$lane" branch --show-current)" == "$branch" &&
      "$(git -C "$lane" rev-parse --show-toplevel)" == "$lane" ]] || reject "wrong worktree or branch"
   local file
   [[ -z "$(git -C "$lane" ls-files -- "${state_files[@]}")" ]] || reject "tracked lane state"
-  for file in codex-lane agent-state agent-pid tmux-paint tmux-window parent-cwd; do
+  for file in codex-lane agent-state agent-pid agent-owner tmux-paint tmux-window parent-cwd; do
     [[ ! -L "$meta/$file" ]] || reject "unsafe state path"
   done
   private="$(git -C "$lane" rev-parse --absolute-git-dir)/wt-codex"
@@ -55,7 +55,7 @@ check_owner() {
     session=$(head -1 "$private/thread")
     [[ "$session" =~ $uuid && "$(tail -1 "$private/thread")" == "$lane $branch $ticket" ]] ||
       reject "invalid session binding"
-    if live_claude_pid "$lane" >/dev/null; then reject "lane already running"; fi
+    if lane_busy_pid "$lane" >/dev/null; then reject "lane already running"; fi
   else
     [[ -z "$(git -C "$repo" ls-tree --name-only "$base" -- "${state_files[@]}")" ]] || reject "tracked lane state"
     [[ ! -e "$lane" && ! -L "$lane" ]] || reject "worktree already exists"
@@ -153,14 +153,29 @@ state() {
 stream=$(mktemp -d "$private/run.XXXXXX")
 mkfifo "$stream/events"
 client=""
+owner=""
+owns_run() {
+  [[ -n "$owner" && -f "$meta/agent-owner" && ! -L "$meta/agent-owner" &&
+     -f "$meta/agent-pid" && ! -L "$meta/agent-pid" &&
+     "$(<"$meta/agent-owner")" == "$owner" && "$(<"$meta/agent-pid")" == "$run_pid" ]]
+}
+stop_client() {
+  owns_run && [[ "$(lane_busy_pid "$lane")" == "$client" ]] || return 1
+  kill -TERM "$client" 2>/dev/null
+}
 cleanup_codex() {
   trap - INT TERM HUP
   if [[ -n "$client" ]]; then
-    kill -TERM "$client" 2>/dev/null || true
-    wait "$client" 2>/dev/null || true
-    state "WAITING:input:Codex interrupted"
+    if stop_client; then
+      wait "$client" 2>/dev/null || true
+    elif owns_run && lane_busy_pid "$lane" >/dev/null; then
+      state "WAITING:verify:Cannot confirm client exit"
+      owner=""
+    fi
+    owns_run && state "WAITING:input:Codex interrupted"
   fi
-  rm -f "$meta/agent-pid" "$stream/events"
+  if owns_run; then rm -f "$meta/agent-pid" "$meta/agent-owner"; fi
+  rm -f "$stream/events"
   rmdir "$stream"
   if [[ -n "$lock" ]]; then rmdir "$lock"; fi
 }
@@ -176,6 +191,10 @@ message with one line WT_APPROVAL, WT_REVIEW, WT_BLOCKED or WT_DONE.
 Only use WT_DONE after verifying all local checks with evidence.
 PROMPT
 client=$!
+run_pid=$client
+owner=$(lane_owner_record "$lane" codex "$client" "${stream##*/}")
+printf '%s\n' "$owner" > "$stream/owner"
+mv "$stream/owner" "$meta/agent-owner"
 echo "$client" > "$meta/agent-pid"
 rmdir "$lock"
 lock=""
@@ -189,7 +208,7 @@ while IFS= read -r event; do
     thread:*)
       id=${event#thread:}
       if [[ "$started" == yes || ! "$id" =~ $uuid || ( -n "$session" && "$id" != "$session" ) ]]; then
-        kill -TERM "$client" 2>/dev/null || true
+        stop_client || true
         failed=yes
       else
         if [[ -z "$session" ]]; then
@@ -221,6 +240,7 @@ done < <(jq --unbuffered -r '
 rc=0
 wait "$client" || rc=$?
 client=""
+owns_run || reject "lane ownership changed"
 if (( rc >= 128 )); then state "WAITING:input:Codex interrupted"; exit "$rc"; fi
 if [[ "$rc" != 0 || "$failed" == yes || "$started" != yes || "$complete" != yes ]]; then
   state "WAITING:verify:Codex failed"

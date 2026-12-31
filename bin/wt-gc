@@ -32,7 +32,12 @@
 set -u
 set -o pipefail
 
-source "$HOME/.claude/lane-dirs.sh"
+# Never interpret a missing owner probe in an older install as a vacant lane.
+source "$HOME/.claude/lane-dirs.sh" || exit 1
+if ! declare -F lane_busy_pid >/dev/null; then
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-dirs.sh" || exit 1
+  declare -F lane_busy_pid >/dev/null || exit 1
+fi
 source "$HOME/.claude/log-rotate.sh" 2>/dev/null || rotate_log() { :; }
 
 # Roots whose repos get `git worktree prune`. Lanes themselves come from
@@ -140,28 +145,17 @@ branch_pr_merged() {
   [[ -n "$pr" && "$pr" != "null" ]]
 }
 
-# Live claude session attached to the lane? Hooks refresh .claude/agent-pid
-# (parent claude pid) and .claude/sessions/<pid> on every tool call. A pid is
-# only trusted when the process is alive AND its comm is claude or pi —
-# guards against pid reuse after a crash. Prints the live pid on success.
-lane_live_claude_pid() {
-  local wt="$1" f pid comm
-  for f in "$wt.claude/agent-pid" "$wt.claude/sessions/"*; do
-    [[ -f "$f" ]] || continue
-    if [[ "$f" == */agent-pid ]]; then
-      pid=$(<"$f")
-    else
-      pid=$(basename "$f")
-    fi
-    pid=${pid//[[:space:]]/}
-    [[ -n "$pid" && "$pid" != *[!0-9]* ]] || continue
-    kill -0 "$pid" 2>/dev/null || continue
-    comm=$(ps -o comm= -p "$pid" 2>/dev/null)
-    case "$comm" in
-      *claude*|pi) printf '%s' "$pid"; return 0 ;;
-    esac
+# Both discovery paths must pass the same guard before delegation.
+queue_codex_lane() {
+  local candidate prior
+  [[ ! -L "$1" && ! -L "${1%/*}" && ! -L "${1%/*/*}" ]] || return 1
+  candidate=$(CDPATH= cd -P -- "$1" && pwd -P) || return
+  [[ "$candidate" == */.claude/worktrees/* ]] || return
+  lane_busy_pid "$candidate" >/dev/null && return
+  for prior in "${codex_lanes[@]:-}"; do
+    [[ "$candidate" -ef "$prior" ]] && return
   done
-  return 1
+  codex_lanes+=("$candidate")
 }
 
 removed=0
@@ -174,7 +168,7 @@ shopt -s nullglob 2>/dev/null || true
 clear_husk() {
   local wt="$1" lane live_pid entry
   lane=$(basename "${wt%/}")
-  if live_pid=$(lane_live_claude_pid "$wt"); then
+  if live_pid=$(lane_busy_pid "$wt"); then
     log_lane "$lane" "SKIP $lane — live claude session (pid $live_pid, husk)"
     return 1
   fi
@@ -193,14 +187,16 @@ clear_husk() {
     log "DRY-RUN would clear husk $lane"
     return 0
   fi
+  lane_busy_pid "$wt" >/dev/null && return 1
   rm -rf "${wt%/}"
   log "REMOVED husk $lane (not a git worktree, only .claude/ state)"
 }
 
 while read -r -u 3 lane_dir; do
+  [[ ! -L "$lane_dir" && ! -L "${lane_dir%/*}" && ! -L "${lane_dir%/*/*}" ]] || continue
   wt="$lane_dir/"
   if [[ -f "$lane_dir/.claude/codex-lane" ]]; then
-    codex_lanes+=("$lane_dir")
+    queue_codex_lane "$lane_dir"
     continue
   fi
   (( CODEX_ONLY )) && continue
@@ -238,7 +234,7 @@ while read -r -u 3 lane_dir; do
 
   # Safety 0: live session — never reap under a running claude, even with
   # --force (kill the session first if you really want the lane gone).
-  if live_pid=$(lane_live_claude_pid "$wt"); then
+  if live_pid=$(lane_busy_pid "$wt"); then
     log_lane "$lane" "SKIP $lane — live claude session (pid $live_pid, age ${age_h}h, pr_merged=${pr_merged})"
     skipped=$((skipped + 1))
     continue
@@ -308,6 +304,7 @@ while read -r -u 3 lane_dir; do
   # --force on the git command: our safety check already cleared the lane
   # (only wt-scratch files like agent-state are present). git itself still
   # refuses without --force when ANY untracked file exists.
+  lane_busy_pid "$wt" >/dev/null && continue
   if git -C "$main_repo" worktree remove --force "$wt" 2>>"$LOG_FILE"; then
     log "REMOVED $lane (age ${age_h}h, branch ${branch:-?} preserved)"
     removed=$((removed + 1))
@@ -322,7 +319,7 @@ if [[ "${WT_SKIP_CODEX_GC:-}" != 1 && -z "${WT_ROOTS:-}" && -f "$HOME/.claude/wt
   while IFS= read -r project; do
     [[ "$project" == /* && -d "$project/.git" ]] || continue
     for candidate in "$project"/.claude/worktrees/*; do
-      [[ -f "$candidate/.claude/codex-lane" ]] && codex_lanes+=("$candidate")
+      [[ -f "$candidate/.claude/codex-lane" ]] && queue_codex_lane "$candidate"
     done
   done < "$HOME/.claude/wt-codex-repos"
 fi

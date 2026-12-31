@@ -57,4 +57,11 @@ touch -t 200001010000 "$lane/.claude/agent-state"
 HOME="$sweep_home" PATH="$sweep_bin:$PATH" WT_ROOTS="$TEST_TMP/code" bash "$SWEEP" --no-pr >/dev/null 2>&1
 assert_eq "sweep: GNU stat still sweeps a week-old lane" "$(head -n1 "$lane/.claude/agent-state")" "IDLE"
 
+# A sweep must not orphan a companion record and block every later admission.
+source "$REPO_DIR/share/lane-dirs.sh"
+echo 99999999 > "$lane/.claude/agent-pid"
+lane_owner_record "$lane" pi 99999999 > "$lane/.claude/agent-owner"
+echo >> "$lane/.claude/agent-owner"
+assert_eq "sweep: dead owner can settle" "$(sweep_with fail)" "IDLE"
+assert_eq "sweep: owner pair remains vacant" "$(lane_busy_pid "$lane")" ""
 finish

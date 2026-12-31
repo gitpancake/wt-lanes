@@ -19,6 +19,10 @@
 #   source "$HOME/.claude/hooks/_state-write.sh"
 #   write_state "ACTIVE:Bash"
 
+if [[ -f "$HOME/.claude/lane-dirs.sh" ]]; then
+  source "$HOME/.claude/lane-dirs.sh"
+fi
+
 WT_SESSIONS_DIR="$HOME/.claude/wt-sessions"
 
 # Tab painting rides along with the write so a lane's tmux tab turns red the
@@ -43,8 +47,8 @@ _find_agent_pid() {
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
     [[ -z "$pid" || "$pid" == "1" ]] && return 1
     comm=$(ps -o comm= -p "$pid" 2>/dev/null)
-    case "$comm" in
-      *claude*|pi) printf '%s' "$pid"; return 0 ;;
+    case "${comm##*/}" in
+      *claude*|pi) printf '%s %s' "$pid" "${comm##*/}"; return 0 ;;
     esac
   done
   return 1
@@ -77,20 +81,23 @@ write_state() {
     (( $(date +%s) - state_mtime < 30 )) && return 0
   fi
 
-  local claude_pid
-  claude_pid=$(_find_agent_pid) || claude_pid=""
+  local claude_pid agent adapter record
+  agent=$(_find_agent_pid) || agent=""
+  claude_pid=${agent%% *}
 
   if [[ "$dir" == */.claude/worktrees/* ]]; then
+    [[ ! -e "$dir/.claude/codex-lane" ]] || return 0
     mkdir -p "$dir/.claude"
     _atomic_write "$dir/.claude/agent-state" "$state"
     if [[ -n "$claude_pid" ]]; then
+      if declare -F lane_owner_record >/dev/null; then
+        adapter=$(lane_adapter "${agent#* }") || return 1
+        record=$(lane_owner_record "$dir" "$adapter" "$claude_pid") || return 1
+        _atomic_write "$dir/.claude/agent-owner" "$record"
+      fi
       _atomic_write "$dir/.claude/agent-pid" "$claude_pid"
       mkdir -p "$dir/.claude/sessions"
       _atomic_write "$dir/.claude/sessions/$claude_pid" "$state"
-    else
-      # Couldn't find claude in the tree — clear stale pid so the board
-      # doesn't trust it.
-      rm -f "$dir/.claude/agent-pid"
     fi
     type lane_paint_one >/dev/null 2>&1 && lane_paint_one "$dir"
     return 0

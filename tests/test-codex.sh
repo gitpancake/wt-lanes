@@ -70,13 +70,17 @@ for ((i=0;i<100;i++)); do
 done
 assert_eq "ticket branch under brief slug" "$(git -C "$lane" branch --show-current)" feature/team-1
 assert_eq "running" "$(cat "$lane/agent-state")" ACTIVE
+assert_eq "local adapter" "$(cut -f2 "$lane/agent-owner")" codex
+assert_not_contains "native thread stays private" "$(cat "$lane/agent-owner")" "00000000-0000"
+ln -s "$TEST_TMP" "$TEST_TMP/root-alias"
+export WT_ROOTS="$TEST_TMP:$TEST_TMP/root-alias"
 # Other clients must respect both the live cap and the reserved checkout.
 for agent in claude pye; do
   out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 "$wt" TEAM-1 2>&1)
   assert_contains "$agent respects Codex ownership" "$out" "reserved Codex worktree"
   out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 WT_MAX_LANES=1 "$wt" other 2>&1)
   assert_contains "$agent counts live Codex" "$out" "lane cap hit"
-  out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 "$wt" other 2>&1)
+  out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 WT_MAX_LANES=2 "$wt" other 2>&1)
   assert_contains "$agent can plan another checkout" "$out" "would spawn lane"
   assert_not_contains "$agent receives no Codex flags" "$out" "--json"
 done
@@ -95,8 +99,14 @@ for name in claude pi; do
   done
   out=$(WT_DRY_RUN=1 WT_MAX_LANES=2 "$wt" TEAM-2 2>&1)
   assert_contains "Codex counts live $name" "$out" "lane cap hit"
+  for agent in claude pye; do
+    out=$(WT_AGENT=$agent WT_DRY_RUN=1 WT_NO_FETCH=1 WT_MAX_LANES=2 "$wt" other 2>&1)
+    assert_contains "$agent counts Codex and $name" "$out" "lane cap hit"
+  done
   kill -TERM "$other_pid"
   wait "$other_pid" 2>/dev/null || true
+  out=$(WT_DRY_RUN=1 WT_MAX_LANES=2 "$wt" TEAM-2 2>&1)
+  assert_contains "killed $name releases one slot" "$out" "wt[dry-run]"
 done
 "$wt" --resume TEAM-1 && fail duplicate owner
 WT_MAX_LANES=1 "$wt" TEAM-2 && fail lane cap

@@ -311,7 +311,7 @@ def collect_sessions():
         except Exception:
             continue
         if pid and cwd and alive(pid):
-            rows.append({"cwd": cwd, "pid": pid, "file": path, "source": "claude", "data": data})
+            rows.append({"cwd": os.path.realpath(cwd), "pid": pid, "file": path, "source": "claude", "data": data})
 
     # Pi only persists jsonl transcripts. Pair live `pi` processes with the
     # newest jsonl whose session header has that cwd.
@@ -326,12 +326,13 @@ def collect_sessions():
             mtime = os.path.getmtime(path)
         except Exception:
             continue
+        cwd = os.path.realpath(cwd)
         old = pi_by_cwd.get(cwd)
         if not old or mtime > old[0]:
             pi_by_cwd[cwd] = (mtime, path)
     for line in run(["ps", "-axo", "pid=,comm="]).splitlines():
         parts = line.strip().split(None, 1)
-        if len(parts) != 2 or parts[1] != "pi":
+        if len(parts) != 2 or os.path.basename(parts[1]) != "pi":
             continue
         try:
             pid = int(parts[0])
@@ -339,6 +340,7 @@ def collect_sessions():
             continue
         lsof = run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"])
         cwd = next((l[1:] for l in lsof.splitlines() if l.startswith("n")), "")
+        cwd = os.path.realpath(cwd) if cwd else ""
         sess = pi_by_cwd.get(cwd)
         if cwd and sess and alive(pid):
             rows.append({"cwd": cwd, "pid": pid, "file": sess[1], "source": "pi", "data": None})
@@ -354,13 +356,13 @@ def is_worktree_path(p):
 def collect_root_lanes():
     """Lane dirs one level under each root, dot-folders included. Mirrors
     list_lane_dirs in share/lane-dirs.sh."""
-    found = []
+    found = {}
     for root in ROOTS:
         for pattern in ("*", ".[!.]*"):
             for wt in sorted(glob.glob(os.path.join(glob.escape(root), pattern, ".claude", "worktrees", "*/"))):
-                if os.path.isdir(wt) and is_git_worktree(wt) and wt.rstrip("/") not in found:
-                    found.append(wt.rstrip("/"))
-    return found
+                if os.path.isdir(wt) and is_git_worktree(wt):
+                    found.setdefault(os.path.realpath(wt), wt.rstrip("/"))
+    return list(found.values())
 
 
 def collect_lane_cwds(sessions):
@@ -369,7 +371,7 @@ def collect_lane_cwds(sessions):
     lanes, seen = [], set()
 
     def add(p):
-        p = p.rstrip("/")
+        p = os.path.realpath(p)
         if p and p not in seen:
             seen.add(p)
             lanes.append(p)
@@ -385,6 +387,7 @@ def collect_lane_cwds(sessions):
 def parent_lane_of(lcwd, lane_set):
     """Parent via the .claude/parent-cwd sentinel written at wt spawn."""
     p = read_first_line(os.path.join(lcwd, ".claude", "parent-cwd")).strip()
+    p = os.path.realpath(p) if p else ""
     if p and p != lcwd and p in lane_set:
         return p
     return ""
@@ -407,6 +410,22 @@ def session_pid_state(cwd, pid):
 # ---- rendering -------------------------------------------------------------------
 
 
+def lane_owners(lanes):
+    """One shell per board refresh. A failed inspection never authorizes a reap."""
+    helper = Path(__file__).resolve().parents[1] / "share" / "lane-dirs.sh"
+    script = """
+        source "$1" || exit 1
+        shift
+        for lane do
+            lane_busy_pid "$lane" || echo vacant
+        done
+    """
+    rows = run(["bash", "-c", script, "board", str(helper), *lanes]).splitlines()
+    if len(rows) != len(lanes):
+        return dict.fromkeys(lanes, "unknown")
+    return dict(zip(lanes, rows))
+
+
 def heal_stale_state(state_file, pid_file, state_mtime):
     """The hook writer exited without firing Stop (terminal close, kill,
     crash). Reset to IDLE but preserve mtime so the hide-idle threshold
@@ -420,12 +439,14 @@ def heal_stale_state(state_file, pid_file, state_mtime):
     except OSError:
         pass
     try:
-        os.remove(pid_file)
+        # Keep paired records together for the next admission check.
+        if not os.path.lexists(os.path.join(os.path.dirname(pid_file), "agent-owner")):
+            os.remove(pid_file)
     except OSError:
         pass
 
 
-def lane_row_from_state_file(state_file, lane_dir):
+def lane_row_from_state_file(state_file, lane_dir, owner=None):
     """Render a state-file-backed lane row. Returns (prio, text) or None."""
     raw = read_last_line(state_file) or "—"
     try:
@@ -456,12 +477,9 @@ def lane_row_from_state_file(state_file, lane_dir):
     is_stale = False
     is_tagged_pause = m is not None
     if raw.startswith(("ACTIVE", "WAITING", "RUNNING")) and not is_tagged_pause:
-        if os.path.exists(pid_file):
-            pid_txt = read_first_line(pid_file).strip()
-            if pid_txt.isdigit() and not alive(int(pid_txt)):
-                is_stale = True
-        elif age > STALE_AFTER_SECS:
-            is_stale = True
+        if owner is None:
+            owner = lane_owners([lane_dir])[lane_dir]
+        is_stale = owner == "vacant" and (os.path.exists(pid_file) or age > STALE_AFTER_SECS)
 
     if is_stale:
         heal_stale_state(state_file, pid_file, state_mtime)
@@ -541,26 +559,26 @@ def session_row(cwd, state, ctx, spid, bucket, source):
     return prio, f"{color}{prefix}{label:<{width}} {state_short(state):<18} {ctx}{RESET}"
 
 
-def render_lane_for(lcwd, bucket, sessions):
+def render_lane_for(lcwd, bucket, sessions, owner=None):
     """One lane's row. Prefers state-file rendering; falls back to the
     session registry. None = no signal at all."""
     state_file = os.path.join(lcwd, ".claude", "agent-state")
     mine = [s for s in sessions if s["cwd"] == lcwd]
+    if owner is None:
+        owner = lane_owners([lcwd])[lcwd]
+    if os.path.lexists(os.path.join(lcwd, ".claude", "agent-owner")):
+        mine = [s for s in mine if str(s["pid"]) == owner]
     pi_mine = [s for s in mine if s["source"] == "pi"]
 
     if bucket == "lane" and os.path.isfile(state_file) and not pi_mine:
-        return lane_row_from_state_file(state_file, lcwd)
+        return lane_row_from_state_file(state_file, lcwd, owner)
 
     # Session-derived path. Prefer the Pi process over a Claude agent-pid
     # sentinel for the same lane; otherwise stale .claude/agent-state masks
     # Pi activity.
-    pid = None
+    pid = int(owner) if owner.isdigit() else None
     if pi_mine:
         pid = pi_mine[0]["pid"]
-    else:
-        pid_txt = read_first_line(os.path.join(lcwd, ".claude", "agent-pid")).strip()
-        if pid_txt.isdigit():
-            pid = int(pid_txt)
     if pid is None or not alive(pid):
         pid = mine[0]["pid"] if mine else None
     if pid is None:
@@ -605,6 +623,13 @@ def main():
     sessions = collect_sessions()
     lane_cwds = collect_lane_cwds(sessions)
     lane_set = set(lane_cwds)
+    # Completed and paused rows need no process inspection without a sentinel.
+    recorded = [lane for lane in lane_cwds if any(
+        os.path.lexists(os.path.join(lane, ".claude", name))
+        for name in ("agent-pid", "agent-owner", "sessions"))]
+    owners = dict.fromkeys(lane_cwds, "vacant")
+    if recorded:
+        owners.update(lane_owners(recorded))
 
     # Lanes: parents first, children nested under their parent's priority.
     lane_records = []  # (group_prio, parent_cwd, sub, text)
@@ -612,7 +637,7 @@ def main():
     for lcwd in lane_cwds:
         if parent_lane_of(lcwd, lane_set):
             continue
-        row = render_lane_for(lcwd, "lane", sessions)
+        row = render_lane_for(lcwd, "lane", sessions, owners[lcwd])
         if not row:
             continue
         prio, text = row
@@ -622,7 +647,7 @@ def main():
         parent = parent_lane_of(lcwd, lane_set)
         if not parent:
             continue
-        row = render_lane_for(lcwd, "lane-child", sessions)
+        row = render_lane_for(lcwd, "lane-child", sessions, owners[lcwd])
         if not row:
             continue
         lane_records.append((parent_prio.get(parent, 6), parent, 1, row[1]))
