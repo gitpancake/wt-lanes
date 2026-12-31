@@ -30,7 +30,7 @@ def fields(path):
         if sep and key in ("linear", "status", "needs", "touches"):
             if key in data or (not value.strip() and key in ("needs", "touches")):
                 raise ValueError("Duplicate or empty brief field")
-            data[key] = value.strip()
+            data[key] = value.strip().upper() if key == "linear" else value.strip()
     return data
 
 
@@ -42,7 +42,7 @@ def items(value):
 
 def local_rows(epic, briefs=None):
     edges = {}
-    for line in epic.read_text().split("## Local notes")[0].splitlines():
+    for line in re.split(r"^[ \t]*##[ \t]+Local notes\b", epic.read_text(), 1, flags=re.I | re.M)[0].splitlines():
         story = re.match(r"\s*\d+[.)]\s+(\d+)-", line)
         if story:
             for deps in re.findall(r"\[depends:\s*([^\]]+)\]", line):
@@ -148,7 +148,7 @@ def overlaps(left, right):
                for a in map(PurePosixPath, left) for b in map(PurePosixPath, right))
 
 
-def classify(rows):
+def classify(rows, overrides=None):
     def cyclic(start):
         pending = list(rows[start]["needs"])
         seen = set()
@@ -162,7 +162,8 @@ def classify(rows):
         return False
 
     for n, row in rows.items():
-        row.update(state=STATES.get(row["status"], "blocked"), cycle=cyclic(n),
+        state = (overrides or {}).get(n, STATES.get(row["status"], "blocked"))
+        row.update(state=state, cycle=cyclic(n),
                    missing=sorted(set(row["needs"]) - rows.keys()), conflicts=[])
     ordered = sorted(rows, key=lambda n: (int(n.split("-")[-1]), n))
     reserved = [n for n in ordered if rows[n]["state"] == "active"]

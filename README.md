@@ -266,17 +266,28 @@ WT_AGENT=codex WT_DRY_RUN=1 wt --implement --dag --base main TEAM-100
 WT_AGENT=codex wt --implement --dag --base main TEAM-100
 ```
 
-The parent must be approved or in progress locally, open or started in Linear,
-and declare the checkout with `**Repository** repo-name`. Every child needs a
-numbered local brief with its Linear ID. Only `status: approved` children in
-an unstarted Linear state can launch. Supply literal `touches` lists for
+Batch admission requires the installed v1 Linear bridge. Run
+`linear-brief.py approve TEAM-100` for the parent and approve each child
+you intend to launch. Each brief needs a title, a unique Linear ID and one
+`**Repository** repo-name` declaration. Backticks around the name and the
+legacy pilot suffix are accepted. Use the primary checkout with a unique
+name across `WT_ROOTS`. Each child needs a numbered filename.
+
+Linear must show the parent as unstarted or started and each launch
+candidate as unstarted. A pull that changes only status preserves the grant.
+Changed scope needs fresh approval. Local status alone cannot grant batch
+access. Direct single-ticket turns retain their existing status checks.
+
+Supply literal `touches` lists for
 parallelism. Undeclared ownership reserves the whole checkout. Existing
 child worktrees, branches and active tickets retain their reservations.
 The scheduler stops on cycles, missing blockers or incomplete child lists.
 
 This runs one batch at a pinned base, subject to `WT_MAX_LANES`. Child
-previews run before admission. Each launch uses the single-ticket checks
-again. Foreground mode waits for the batch. In tmux, inspect each window
+previews run up to four at a time. After all previews pass, the scheduler
+rechecks tracker state and local briefs once before launching the batch.
+Each supervisor rechecks the pinned checkout, briefs and grants locally
+before dispatch. Foreground mode waits for the batch. In tmux, inspect each window
 for its outcome. Repeating the command skips reserved children. Failed
 admission can leave earlier children running. Inspect those lanes first.
 There is no background scheduler, automatic retry, ticket update, push or

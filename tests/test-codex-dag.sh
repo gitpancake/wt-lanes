@@ -2,16 +2,19 @@
 set -eo pipefail
 source "$(dirname "$0")/harness.sh"
 unset TMUX TMUX_PANE WT_DAG WT_BASE WT_TYPE WT_AGENT_CMD WT_CODEX_FOREGROUND WT_DRY_RUN
+installed="$HOME/.claude/scripts"
 export HOME="$TEST_TMP/home" TICKETS_DIR="$TEST_TMP/tickets" WT_ROOTS="$(cd "$TEST_TMP" && pwd -P)"
 export WT_AGENT=codex PATH="$TEST_TMP/bin:$PATH" WT_MAX_LANES=2
 scripts="$HOME/.claude/scripts"
-epic="$TICKETS_DIR/epic"
+export AGENT_TICKETS_ROOT="$TICKETS_DIR" AGENT_CONFIG_ROOT="$HOME/.claude"
+unset AGENT_STATE_ROOT WT_BATCH_PIN
+epic="$TICKETS_DIR/Example/area/epic"
 wt="$REPO_DIR/bin/wt"
 mkdir -p "$scripts" "$epic" "$TEST_TMP/bin"
 cp "$REPO_DIR/share/"{agent-select,lane-dirs}.sh "$HOME/.claude/"
+cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py,lane_evidence.py,work_admission.py} "$scripts/"
 mkdir -p "$HOME/.claude/share"
 cp "$REPO_DIR/share/lane-state.sh" "$HOME/.claude/share/"
-cp "$REPO_DIR/scripts/"{lane-codex.sh,epic-plan.py,codex-dag.py,lane_evidence.py} "$scripts/"
 ln -s "$WT_ROOTS" "$TEST_TMP/alias"
 export WT_ROOTS="$WT_ROOTS:$TEST_TMP/alias"
 git init -q -b main "$TEST_TMP/repo"
@@ -19,15 +22,28 @@ cd "$TEST_TMP/repo"
 echo '{}' > package.json
 git add package.json
 git -c user.name=t -c user.email=t@t commit -qm base
-brief() {
-  printf -- '---\nlinear: TEAM-%s\nstatus: approved\ntouches: [%s]\n---\n**Repository** repo\n' "$1" "$2" > "$epic/$3.md"
-}
-brief 10 '' _epic
-brief 11 src/a 01-first
-brief 12 src/b 02-second
-brief 13 src/c 03-dependent
-brief 14 src/a/file 04-conflict
-cat > "$scripts/linear-brief.py" <<'PY'
+if [[ "${1:-}" == bridge ]]; then
+  cp "$installed/"{linear-brief.py,work_item.py,agent_paths.py,private_settings.py} "$scripts/"
+else
+  # Standalone CI has no tracker installation. Exercise scheduling with a test reader.
+  cat > "$scripts/linear-brief.py" <<'PY'
+from pathlib import Path
+import os, types
+TICKETS_ROOT = Path(os.environ["TICKETS_DIR"]).resolve()
+def project_and_area(path):
+    return "Example", "area"
+def split_frontmatter(text):
+    header, body = text[4:].split("\n---\n", 1)
+    return header.splitlines(), body
+def split_body(body):
+    return "Example", body, ""
+def project_item(project, lines, title, description):
+    return dict(version=1, tracker_id=lines[0].split()[1], repository="repo",
+                implementation_approved="implementation-grant: fixture" in lines)
+work_item = types.SimpleNamespace(project_item=project_item)
+PY
+fi
+cat >> "$scripts/linear-brief.py" <<'PY'
 import os
 def graphql(query, variables):
     assert query.lstrip().startswith("query") and variables["id"] == "TEAM-10"
@@ -42,6 +58,19 @@ def graphql(query, variables):
             inverseRelations=dict(nodes=[dict(type="blocks", issue=dict(identifier=d)) for d in edges],pageInfo=page)))
     return dict(issue=dict(identifier="TEAM-10", state=dict(type="started"), children=dict(nodes=nodes,pageInfo=page)))
 PY
+brief() {
+  local file="$epic/$3.md" grant=""
+  if [[ ! -f "$scripts/work_item.py" ]]; then grant=$'implementation-grant: fixture\n'; fi
+  printf -- '---\nlinear: TEAM-%s\nstatus: approved\n%stouches: [%s]\n---\n# Example\n\n**Repository** `repo` · **Pilot step** 7 (R2)\n' "$1" "$grant" "$2" > "$file"
+  if [[ -f "$scripts/work_item.py" ]]; then
+    python3 -B "$scripts/linear-brief.py" approve "$file"
+  fi
+}
+brief 10 '' _epic
+brief 11 src/a 01-first
+brief 12 src/b 02-second
+brief 13 src/c 03-dependent
+brief 14 src/a/file 04-conflict
 cat > "$TEST_TMP/bin/codex" <<'CLIENT'
 #!/usr/bin/env bash
 if [[ "$*" == *--help ]]; then echo '--json SESSION_ID --sandbox workspace-write'; exit 0; fi
@@ -60,10 +89,15 @@ echo '{"type":"turn.completed"}'
 CLIENT
 chmod +x "$TEST_TMP/bin/codex"
 dag() { "$wt" --implement --dag --base main TEAM-10; }
+if [[ "${1:-}" == bridge ]]; then
+  bridge_checks
+  finish
+  exit
+fi
 if "$wt" --dag TEAM-10; then exit 1; fi
 if WT_DAG=1 "$wt" --implement TEAM-10; then exit 1; fi
 if CYCLE=1 dag; then exit 1; fi
-sed 's/status: approved/status: open/' "$epic/02-second.md" > "$epic/tmp"
+sed '/^implementation-grant:/d' "$epic/02-second.md" > "$epic/tmp"
 mv "$epic/tmp" "$epic/02-second.md"
 out=$(WT_DRY_RUN=1 dag)
 assert_not_contains 'unapproved local child' "$out" 'would launch TEAM-12'
@@ -168,7 +202,7 @@ dag = runpy.run_path(sys.argv[1] + "/codex-dag.py")
 briefs = {}
 _, rows = plan["load"]("TEAM-10", Path(os.environ["TICKETS_DIR"]), briefs)
 original = deepcopy(rows)
-dag["select"](plan, rows, briefs, Path.cwd(), "feature", "resolve", "main")
+dag["select"](plan, rows, briefs, Path.cwd(), "feature", "resolve", "main", {})
 assert rows == original, "scheduling changed tracker data"
 PYTHON
 REVIEW=CHANGES_REQUESTED held 'review pending'

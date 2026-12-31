@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Launch one supervised batch. No retries, ticket updates or merge inference."""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 import time
 
 import lane_evidence as evidence
+import work_admission as admission
 
 
 def git(*args):
@@ -55,11 +57,12 @@ def resolution_hold(lane, branch, ticket, base, merges):
         return "lane or merge evidence unavailable"
 
 
-def select(plan, rows, briefs, repo, prefix, mode, base):
+def select(plan, rows, briefs, repo, prefix, mode, base, grants):
     # classify mutates its inputs. Keep tracker facts separate from local reservations.
     rows = {number: dict(row) for number, row in rows.items()}
     merges = evidence.Merges(details=True)
     holds = {}
+    overrides = {}
     if rows.keys() != briefs.keys():
         raise ValueError("Every child needs a local numbered brief")
     lanes = repo / ".claude/worktrees"
@@ -78,17 +81,19 @@ def select(plan, rows, briefs, repo, prefix, mode, base):
             reason = resolution_hold(lanes / path.stem, branch, row["id"], base, merges)
             if reason:
                 holds[number] = reason
-                row["status"] = "started"
+                overrides[number] = "active"
         elif (os.path.lexists(lanes / path.stem) or "refs/heads/" + branch in branches
                 or "refs/remotes/origin/" + branch in branches):
             # A checkout or reserved branch still owns its paths, even after DONE.
-            row["status"] = "started"
+            overrides[number] = "active"
         elif row["status"] == "unstarted":
-            if data.get("status") != "approved":
-                row["status"] = "unapproved"
+            if grants.get(row["id"]) != (path, True):
+                overrides[number] = "blocked"
+                holds[number] = "missing or stale implementation grant"
             elif row["needs"] and mode == "dag":
                 # Status alone is insufficient evidence of an integrated prerequisite.
-                row["status"] = "merge-unverified"
+                overrides[number] = "blocked"
+                holds[number] = "merge-unverified"
         row["touches"] = [p.casefold() for p in row["touches"]]
 
     # A completed intermediate child cannot bypass a paused ancestor.
@@ -97,12 +102,12 @@ def select(plan, rows, briefs, repo, prefix, mode, base):
         while changed:
             changed = False
             for number, row in rows.items():
-                if row["status"] == "completed" and any(
-                        rows.get(d, {}).get("status") != "completed" for d in row["needs"]):
-                    row["status"] = "started"
+                if number not in overrides and row["status"] == "completed" and any(
+                        d in overrides or rows.get(d, {}).get("status") != "completed" for d in row["needs"]):
+                    overrides[number] = "active"
                     holds[number] = "prerequisite not verified"
                     changed = True
-    children, batch = plan["classify"](rows)
+    children, batch = plan["classify"](rows, overrides)
     if any(row["cycle"] or row["missing"] for row in children):
         raise ValueError("Resolve cycles or missing prerequisites before scheduling")
     for row in children:
@@ -138,18 +143,17 @@ def main():
     epic = Path(filename)
     if not root.is_absolute() or epic.is_symlink() or epic.name != "_epic.md":
         raise ValueError("Expected a linked epic under an absolute TICKETS_DIR")
-    if re.findall(r"^\*\*Repository\*\* (.+)$", epic.read_text(), re.M) != [repo.name]:
-        raise ValueError("Epic repository mismatch")
+    graph = admission.snapshot(epic, repo)
+    if graph[0].get(ticket) != (epic, True):
+        raise ValueError("Epic identity or grant mismatch")
     cap = os.environ.get("WT_MAX_LANES") or "10"
     if not re.fullmatch(r"0|[1-9][0-9]*", cap):
         raise ValueError("Invalid lane cap")
     plan = runpy.run_path(str(Path.home() / ".claude/scripts/epic-plan.py"))
-    if plan["fields"](epic).get("status") not in ("approved", "in-progress"):
-        raise ValueError("Epic must be approved or in progress")
     briefs = {}
     _, rows = plan["load"](ticket, root, briefs)
-    if any(path.parent != epic.parent or plan["fields"](path) != fields
-           for path, fields in briefs.values()):
+    if admission.snapshot(epic, repo) != graph or any(
+            path.parent != epic.parent for path, _ in briefs.values()):
         raise ValueError("Epic or child briefs changed during planning")
     dry = os.environ.get("WT_DRY_RUN") == "1"
     env = dict(os.environ, WT_DAG="0")
@@ -160,7 +164,7 @@ def main():
     with open(common / "HEAD", "rb") as lock:
         if not dry:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        batch = select(plan, rows, briefs, repo, prefix, mode, base)
+        batch = select(plan, rows, briefs, repo, prefix, mode, base, graph[0])
         if int(cap):
             slots = max(0, int(cap) - int(running))
             for n in batch[slots:]:
@@ -170,19 +174,32 @@ def main():
         for n in batch:
             path, _ = briefs[n]
             ident = rows[n]["id"]
-            if plan["fields"](path) != briefs[n][1]:
-                raise ValueError("Brief changed during admission")
+            pin = admission.binding(graph, ident, path, prefix + "/" + ident.lower(), base)
+            child_env = dict(env, WT_BATCH_PIN=pin)
             cmd = [launcher, "--implement", "--base", base, "--type", prefix, ident]
-            subprocess.run(cmd, env=dict(env, WT_DRY_RUN="1"), check=True)
-            commands.append((cmd, path, path.read_bytes()))
-        for cmd, path, snapshot in commands:
-            if path.read_bytes() != snapshot:
-                raise ValueError("Brief changed after preflight")
+            commands.append((cmd, path, child_env))
+
+        # Only read-only previews run concurrently. Keep output ordered and
+        # wait for every preview before creating any worktree or pane.
+        def preview(entry):
+            cmd, _, child_env = entry
+            return subprocess.check_output(cmd, env=dict(child_env, WT_DRY_RUN="1"), text=True)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for output in pool.map(preview, commands):
+                print(output, end="", flush=True)
+
+        # Recheck tracker state once per real batch. Each supervisor also
+        # verifies the local graph and grant immediately before dispatch.
+        if commands and not dry and (plan["load"](ticket, root, {})[1] != rows or
+                                     admission.snapshot(epic, repo) != graph):
+            raise ValueError("Batch changed after preflight")
+        for cmd, path, child_env in commands:
             if dry:
                 print("wt: would launch", cmd[-1])
             else:
                 print("wt: launching", cmd[-1], flush=True)
-                processes.append(launch(cmd, repo / ".claude/worktrees" / path.stem, env))
+                processes.append(launch(cmd, repo / ".claude/worktrees" / path.stem, child_env))
     codes = [p.wait() for p in processes]
     return 1 if any(c not in (0, 2) for c in codes) else 2 if 2 in codes else 0
 
