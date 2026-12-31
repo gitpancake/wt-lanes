@@ -45,10 +45,31 @@ case "$(tail -n1 "$state_file" 2>/dev/null || true)" in
   DONE|HANDOFF:*|WAITING:*:*) exit 0 ;;
 esac
 
+if [[ -n "${WT_RUN_ID:-}" ]]; then
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
+  [[ "$WT_RUN_ID" =~ ^[a-zA-Z0-9._-]+$ ]] || exit 1
+  pid_file="${WT_STATE_DIR:?}/precheck.$WT_RUN_ID.pid"
+fi
+
+checked_precheck() {
+  local previous
+  previous=$(tail -n1 "$state_file" 2>/dev/null || true)
+  if [[ "$1" == RUNNING:precheck ]]; then
+    case "$previous" in DONE|HANDOFF:*|WAITING:*:*) return 1 ;; esac
+  else
+    [[ "$previous" == RUNNING:precheck ]] || return 1
+  fi
+  lane_record "$1"
+}
+
 # Atomic (tmp + mv): the state file has multiple writers + 2s-tick readers.
 put_state() {
-  local tmp="$state_file.tmp.precheck.$$"
-  printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$state_file"
+  if [[ -n "${WT_RUN_ID:-}" ]]; then
+    lane_locked "$dir" "$WT_STATE_DIR" "$WT_RUN_ID" checked_precheck "$1" || return 1
+  else
+    local tmp="$state_file.tmp.precheck.$$"
+    printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$state_file"
+  fi
   # FAILED must reach the tab bar: a red tab is the whole point of a lane
   # whose typecheck just broke. Spawned rather than sourced — this runs in a
   # detached worker that already paid for a full precheck.
@@ -73,7 +94,7 @@ kill_previous_precheck() {
 }
 kill_previous_precheck
 
-put_state "RUNNING:precheck"
+put_state "RUNNING:precheck" || exit 0
 
 # Fully detach the worker. Stop hook returns immediately; no blocking.
 # Job control makes the worker its own process group leader, so the next Stop

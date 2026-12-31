@@ -49,6 +49,11 @@ doc_file="$wt_path/.claude/handoff-doc"
 
 cd "$wt_path" || exit 1
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
+mkdir -p "$wt_path/.claude" || exit 1
+WT_STATE_DIR=$(lane_state_dir "$wt_path") || exit 1
+export WT_STATE_DIR WT_RUN_ID
+
 # Lanes that ship cleanly keep forgetting lane-done.sh as their final tool
 # call, so the session ends IDLE and a finished lane is indistinguishable from
 # a crashed one (three lanes in a row did this on 2026-08-23). On exit with
@@ -72,7 +77,7 @@ finalize_if_shipped() {
     return 0
   fi
 
-  [[ "$(gh pr list --head "$branch" --state open --json number --jq 'length' 2>/dev/null)" -ge 1 ]] || return 0
+  [[ "$(gh pr list --head "$branch" --state open --json headRefOid --jq '.[].headRefOid' 2>/dev/null)" == "$sha" ]] || return 0
   repo=$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null)
   [[ -n "$repo" ]] || return 0
   # At least one check-run ran, every one has completed, and all succeeded.
@@ -86,30 +91,58 @@ finalize_if_shipped() {
   return 0
 }
 
+runner_exit() {
+  local state
+  state=$(head -n1 "$meta/agent-state" 2>/dev/null) || return 1
+  phase=closed
+  case "$state" in
+    DONE*|WAITING*|HANDOFF*) lane_record "$state" ;;
+    *) lane_record IDLE "" "exit-$1" interrupted ;;
+  esac
+}
+
+runner_doc() {
+  local doc
+  IFS= read -r doc < "$doc_file" || return 1
+  [[ -n "$doc" ]] || return 1
+  if [[ -n "$resume_template" ]]; then
+    rm -f "$doc_file" || return 1
+    if (( respawns >= max_respawns )); then
+      lane_replace "$meta/respawn-cap-doc" "$doc" || return 1
+    fi
+  fi
+  printf '%s' "$doc"
+}
+
 respawns=0
+expected=start
 while :; do
+  WT_RUN_ID="run.$$.$RANDOM.$respawns"
+  lane_locked "$wt_path" "$WT_STATE_DIR" "$expected" lane_begin "$WT_RUN_ID" || exit 1
+  expected=$WT_RUN_ID
   if [[ -n "$prompt" ]]; then
     eval "$agent_cmd $(printf '%q' "$prompt")"
   else
     eval "$agent_cmd"
   fi
 
-  doc=$(head -n1 "$doc_file" 2>/dev/null || true)
-  if [[ -z "$doc" ]]; then
+  rc=$?
+  if [[ ! -s "$doc_file" ]]; then
     finalize_if_shipped
+    lane_locked "$wt_path" "$WT_STATE_DIR" "$WT_RUN_ID" runner_exit "$rc" || exit 1
     exit 0
   fi
+  doc=$(lane_locked "$wt_path" "$WT_STATE_DIR" "$WT_RUN_ID" runner_doc) || exit 1
   [[ -n "$resume_template" ]] || exit 0
 
-  rm -f "$doc_file"
   # A respawn is a FRESH session. An outage revive launches this runner with
   # `--resume <id>`; replaying that verbatim reopened the same session on every
   # handoff (2026-10-15: one lane ran to 760K ctx across three "handoffs").
   agent_cmd=$(printf '%s' "$agent_cmd" | sed -E 's/[[:space:]]+(--resume|-r)[[:space:]]+[^[:space:]]+//g; s/[[:space:]]+--continue([[:space:]]|$)/\1/g')
   if (( respawns >= max_respawns )); then
-    printf '%s\n' "$doc" > "$wt_path/.claude/respawn-cap-doc"
-    "$HOME/.claude/scripts/lane-pause.sh" input \
-      "handoff respawn cap ($max_respawns) hit — /resume manually: $doc"
+    CLAUDE_PROJECT_DIR="$wt_path" "$HOME/.claude/scripts/lane-pause.sh" input \
+      "handoff respawn cap ($max_respawns) hit — /resume manually: $doc" || exit 1
+    lane_locked "$wt_path" "$WT_STATE_DIR" "$WT_RUN_ID" runner_exit "$rc" || exit 1
     exit 0
   fi
 

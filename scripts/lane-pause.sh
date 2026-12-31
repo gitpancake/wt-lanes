@@ -59,7 +59,15 @@ if (( ${#detail} > max_detail )); then
   detail="${detail:0:max_detail}"
 fi
 
-write_state "WAITING:${code}:${detail}"
-# A deliberately paused lane must never respawn off an earlier handoff in
-# this session — the tag, not the stale doc, is the exit reason.
-rm -f "$CLAUDE_PROJECT_DIR/.claude/handoff-doc"
+if [[ "$CLAUDE_PROJECT_DIR" != */.claude/worktrees/* ]]; then
+  write_state "WAITING:${code}:${detail}"
+  exit $?
+fi
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
+meta="$CLAUDE_PROJECT_DIR/.claude"
+[[ ! -e "$meta/codex-lane" ]] || exit 1
+mkdir -p "$meta" || exit 1
+store=$(lane_state_dir "$CLAUDE_PROJECT_DIR") || exit 1
+lane_locked "$CLAUDE_PROJECT_DIR" "$store" "${WT_RUN_ID:--}" lane_finish "WAITING:${code}:${detail}" || exit 1
+if declare -F lane_paint_one >/dev/null; then lane_paint_one "$CLAUDE_PROJECT_DIR"; fi
+exit 0

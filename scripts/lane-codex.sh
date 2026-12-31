@@ -145,8 +145,19 @@ if [[ -n "${WT_CODEX_PANE:-}" && "$WT_CODEX_PANE" == "${TMUX_PANE:-}" ]]; then
   printf '%s\n' "$ticket" > "$meta/tmux-window"
   printf '%s\n' "$repo" > "$meta/parent-cwd"
 fi
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../share/lane-state.sh" || exit 1
+store=${private%/*}
+codex_state() {
+  owns_run || return 1
+  phase=closed
+  lane_record "$1" "" "$2" "${3:-}"
+}
 state() {
-  printf '%s\n' "$1" > "$meta/agent-state"
+  if [[ "$1" == ACTIVE ]]; then
+    lane_locked "$lane" "$store" start lane_begin "${stream##*/}" || return 1
+  else
+    lane_locked "$lane" "$store" "${stream##*/}" codex_state "$@" || return 1
+  fi
   echo "$1"
   "$HOME/.claude/scripts/lane-paint.sh" "$lane" >/dev/null 2>&1 || true
 }
@@ -155,7 +166,7 @@ mkfifo "$stream/events"
 client=""
 owner=""
 owns_run() {
-  [[ -n "$owner" && -f "$meta/agent-owner" && ! -L "$meta/agent-owner" &&
+  [[ -f "$store/wt-lifecycle" && "$(<"$store/wt-lifecycle")" == "${stream##*/}"$'\t'* && -n "$owner" && -f "$meta/agent-owner" && ! -L "$meta/agent-owner" &&
      -f "$meta/agent-pid" && ! -L "$meta/agent-pid" &&
      "$(<"$meta/agent-owner")" == "$owner" && "$(<"$meta/agent-pid")" == "$run_pid" ]]
 }
@@ -169,10 +180,10 @@ cleanup_codex() {
     if stop_client; then
       wait "$client" 2>/dev/null || true
     elif owns_run && lane_busy_pid "$lane" >/dev/null; then
-      state "WAITING:verify:Cannot confirm client exit"
+      state "WAITING:verify:Cannot confirm client exit" uncertain
       owner=""
     fi
-    owns_run && state "WAITING:input:Codex interrupted"
+    owns_run && state "WAITING:input:Codex interrupted" signal interrupted
   fi
   if owns_run; then rm -f "$meta/agent-pid" "$meta/agent-owner"; fi
   rm -f "$stream/events"
@@ -241,20 +252,20 @@ rc=0
 wait "$client" || rc=$?
 client=""
 owns_run || reject "lane ownership changed"
-if (( rc >= 128 )); then state "WAITING:input:Codex interrupted"; exit "$rc"; fi
+if (( rc >= 128 )); then state "WAITING:input:Codex interrupted" signal interrupted; exit "$rc"; fi
 if [[ "$rc" != 0 || "$failed" == yes || "$started" != yes || "$complete" != yes ]]; then
-  state "WAITING:verify:Codex failed"
+  state "WAITING:verify:Codex failed" error failed
   exit 1
 fi
 case "$result" in
-  DONE) state DONE ;;
+  DONE) state DONE turn-completed ;;
   APPROVAL)
-    state "WAITING:input:Codex approval required"
+    state "WAITING:input:Codex approval required" approval
     echo "Inspect the request locally. After resolving it, resume from the original checkout:"
     option=""
     if (( implement )); then option=" --implement"; fi
     printf 'WT_AGENT=codex wt%s --type %q --resume %q\n' "$option" "$type_prefix" "$ticket"
     exit 2 ;;
-  REVIEW) state "WAITING:review:Codex review required"; exit 2 ;;
-  *) state "WAITING:verify:Codex evidence required"; exit 2 ;;
+  REVIEW) state "WAITING:review:Codex review required" review; exit 2 ;;
+  *) state "WAITING:verify:Codex evidence required" blocked; exit 2 ;;
 esac

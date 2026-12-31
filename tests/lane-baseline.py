@@ -21,6 +21,8 @@ def fixture(base):
     config = base / ".claude"
     scripts = config / "scripts"
     scripts.mkdir(parents=True)
+    (config / "share").mkdir()
+    shutil.copy(ROOT / "share/lane-state.sh", config / "share")
     tools.mkdir()
     repo.mkdir()
     for name in ("agent-select.sh", "lane-dirs.sh", "state-codes.sh"):

@@ -76,6 +76,8 @@ reset
 sandbox_home="$TEST_TMP/home"
 mkdir -p "$sandbox_home/.claude/scripts" "$sandbox_home/.claude/hooks"
 cp "$REPO_DIR/share/state-codes.sh" "$sandbox_home/.claude/state-codes.sh"
+mkdir -p "$sandbox_home/.claude/share"
+cp "$REPO_DIR/share/lane-state.sh" "$sandbox_home/.claude/share/"
 cp "$REPO_DIR/scripts/lane-pause.sh" "$sandbox_home/.claude/scripts/lane-pause.sh"
 cp "$REPO_DIR/hooks/_state-write.sh" "$sandbox_home/.claude/hooks/_state-write.sh"
 for n in 1 2 3 4; do
@@ -144,7 +146,7 @@ case "\$1 \$2" in
     if [[ " \$* " == *" merged "* ]]; then
       [[ -f "$TEST_TMP/merged-gh-fails" ]] && exit 1
       cat "$TEST_TMP/merged-shas" 2>/dev/null
-    else echo 1; fi ;;
+    else git rev-parse HEAD; fi ;;
   "repo view") echo owner/repo ;;
   "api repos/owner/repo/commits/"*) cat "$TEST_TMP/check-runs.json" | jq -r "\$jq_filter" ;;
 esac
